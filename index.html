@@ -956,18 +956,19 @@ function unlockBlockedPoints() {
             }
         }
 
-        // Populace se načítá samostatně; herní růst zůstává na původních 400 ms.
+        // Populační data se obnovují nezávisle na expanzi polygonu.
         if (!awaitingStartingLocation) setTimeout(() => refreshPopulationEstimate(true), 3000);
         setInterval(() => refreshPopulationEstimate(false), POPULATION_REFRESH_MS);
 
-        // Klidnější tempo expanze: jeden pohyb každé 2 sekundy.
-        // Tím se sníží frekvence aktualizací polygonu a navázaných systémů.
+        // První kontrolní parametr tempa hry: jeden expanzní tah každé 2 sekundy.
+        // Oddělená konstanta umožní pozdější ladění bez hledání hodnoty v herní smyčce.
+        const EXPANSION_INTERVAL_MS = 2000;
         setInterval(() => {
             if (!awaitingStartingLocation) {
                 expandPolygon();
                 unlockBlockedPoints();
             }
-        }, 2000);
+        }, EXPANSION_INTERVAL_MS);
 
 
 function clearLocalStorage() {
