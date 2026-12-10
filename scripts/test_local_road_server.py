@@ -40,6 +40,12 @@ class LocalRoadServerTests(unittest.TestCase):
         self.assertEqual(statuses[0]["status"], "missing")
         self.assertEqual(statuses[0]["cellId"], "lat491_lon139")
 
+    def test_queued_tiles_are_marked_paused_after_rate_limit(self):
+        self.service.states["lat491_lon139"] = "queued"
+        self.service.paused = True
+        statuses = self.service.get_status(["lat491_lon139"])
+        self.assertEqual(statuses[0]["status"], "paused")
+
 
 if __name__ == "__main__":
     unittest.main()
