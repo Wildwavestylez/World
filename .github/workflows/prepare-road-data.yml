@@ -36,6 +36,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/road-source/raw
           key: road-overpass-${{ inputs.tile_degrees }}-${{ github.run_id }}
+          save-always: true
           restore-keys: |
             road-overpass-${{ inputs.tile_degrees }}-
       - name: Validate scripts and country configuration
