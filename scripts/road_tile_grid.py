@@ -1,17 +1,35 @@
-"""Geographic grid helpers for viewport-driven road tile requests."""
+"""Geographic grid helpers for viewport-driven road tile requests.
+
+Cell IDs are storage keys only; they do not define game territory boundaries.
+"""
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_FLOOR
 import math
 
 
-def cell_indices(latitude: float, longitude: float, degrees: float = 0.1) -> tuple[int, int]:
-    if not -90 <= latitude <= 90:
-        raise ValueError("latitude must be between -90 and 90")
-    if not -180 <= longitude <= 180:
-        raise ValueError("longitude must be between -180 and 180")
-    if not 0 < degrees <= 1:
+def _floor_ratio(value: float, degrees: float) -> int:
+    # Decimal(str(...)) avoids binary-float errors at exact grid boundaries
+    # (for example 49.1 / 0.1 becoming 490.99999999999994).
+    return int(
+        (Decimal(str(value)) / Decimal(str(degrees))).to_integral_value(
+            rounding=ROUND_FLOOR
+        )
+    )
+
+
+def _validate_degrees(degrees: float) -> None:
+    if not math.isfinite(degrees) or not 0 < degrees <= 1:
         raise ValueError("degrees must be greater than 0 and at most 1")
-    return math.floor(latitude / degrees), math.floor(longitude / degrees)
+
+
+def cell_indices(latitude: float, longitude: float, degrees: float = 0.1) -> tuple[int, int]:
+    if not math.isfinite(latitude) or not -90 <= latitude <= 90:
+        raise ValueError("latitude must be between -90 and 90")
+    if not math.isfinite(longitude) or not -180 <= longitude <= 180:
+        raise ValueError("longitude must be between -180 and 180")
+    _validate_degrees(degrees)
+    return _floor_ratio(latitude, degrees), _floor_ratio(longitude, degrees)
 
 
 def cell_id(lat_index: int, lon_index: int) -> str:
@@ -22,19 +40,24 @@ def cells_for_bbox(
     south: float, west: float, north: float, east: float, degrees: float = 0.1
 ) -> list[str]:
     """Return all grid cells intersecting a non-wrapping WGS84 bbox."""
+    if not all(math.isfinite(v) for v in (south, west, north, east)):
+        raise ValueError("bbox coordinates must be finite")
     if not (-90 <= south < north <= 90):
         raise ValueError("invalid latitude bounds")
     if not (-180 <= west < east <= 180):
         raise ValueError("invalid longitude bounds")
-    if not 0 < degrees <= 1:
-        raise ValueError("degrees must be greater than 0 and at most 1")
+    _validate_degrees(degrees)
 
-    # Treat north/east as exclusive so a viewport ending exactly on a cell edge
-    # does not unnecessarily request the next row/column.
-    last_lat = math.floor(math.nextafter(north, -math.inf) / degrees)
-    last_lon = math.floor(math.nextafter(east, -math.inf) / degrees)
-    first_lat = math.floor(south / degrees)
-    first_lon = math.floor(west / degrees)
+    # North/east are exclusive: a bbox ending exactly on a grid edge does not
+    # request the next row/column.
+    first_lat = _floor_ratio(south, degrees)
+    first_lon = _floor_ratio(west, degrees)
+    last_lat = _floor_ratio(
+        float(Decimal(str(north)) - Decimal("1e-24")), degrees
+    )
+    last_lon = _floor_ratio(
+        float(Decimal(str(east)) - Decimal("1e-24")), degrees
+    )
 
     return [
         cell_id(lat_index, lon_index)
@@ -44,15 +67,18 @@ def cells_for_bbox(
 
 
 def expand_cells(cells: list[str], ring: int, degrees: float = 0.1) -> list[str]:
-    """Expand a list of cell IDs by a square neighbor ring, deduplicating results."""
+    """Expand cell IDs by a square neighbor ring, deduplicating results."""
+    _validate_degrees(degrees)
     if not isinstance(ring, int) or not 0 <= ring <= 3:
         raise ValueError("ring must be an integer from 0 to 3")
     indices: set[tuple[int, int]] = set()
     for value in cells:
         try:
             lat_part, lon_part = value.split("_")
-            lat_index = int(lat_part.removeprefix("lat"))
-            lon_index = int(lon_part.removeprefix("lon"))
+            if not lat_part.startswith("lat") or not lon_part.startswith("lon"):
+                raise ValueError
+            lat_index = int(lat_part[3:])
+            lon_index = int(lon_part[3:])
         except (ValueError, AttributeError) as exc:
             raise ValueError(f"invalid cell ID: {value}") from exc
         for dlat in range(-ring, ring + 1):
