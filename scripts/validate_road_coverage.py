@@ -25,7 +25,7 @@ def validate(data: dict) -> list[str]:
         degrees = grid.get("degrees")
         if not isinstance(degrees, (int, float)) or not 0 < degrees <= 1:
             errors.append("tileGrid.degrees must be greater than 0 and at most 1")
-        if grid.get("idFormat") != "z{zoom}-x{x}-y{y}":
+        if grid.get("idFormat") != "lat{lat_index}_lon{lon_index}":
             errors.append("tileGrid.idFormat is unsupported")
 
     policy = data.get("requestPolicy")
