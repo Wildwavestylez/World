@@ -122,7 +122,9 @@ def ingest_raw(connection: sqlite3.Connection, raw_dir: Path, code: str):
                 continue
             geometry = [[point["lon"], point["lat"]] for point in way["geometry"]]
             cursor = connection.execute(
-                "INSERT OR IGNORE INTO ways(country, way_id, highway, geometry) VALUES (?, ?, ?, ?)",
+                "INSERT INTO ways(country, way_id, highway, geometry) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(country, way_id) DO UPDATE SET "
+                "highway = excluded.highway, geometry = excluded.geometry",
                 (code, int(way["id"]), highway, json.dumps(geometry, separators=(",", ":"))),
             )
             inserted += cursor.rowcount
@@ -166,6 +168,10 @@ def build_segments(connection: sqlite3.Connection, code: str, degrees: float, se
 def export_country(connection: sqlite3.Connection, code: str, output_dir: Path, degrees: float):
     country_dir = output_dir / code.lower()
     country_dir.mkdir(parents=True, exist_ok=True)
+    # Remove obsolete tiles from an earlier build; the manifest must describe
+    # exactly the files published for this country.
+    for stale_tile in country_dir.glob("*.ndjson.gz"):
+        stale_tile.unlink()
     tiles = []
     rows = connection.execute(
         "SELECT tile_west, tile_south, COUNT(*) FROM segments "
