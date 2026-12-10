@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "strategy": "on-demand-geographic-tiles",
+  "coordinateSystem": "WGS84",
+  "tileGrid": {
+    "degrees": 0.1,
+    "idFormat": "z{zoom}-x{x}-y{y}",
+    "note": "Geographic grid cells are storage/query units, not named regions or administrative boundaries."
+  },
+  "requestPolicy": {
+    "prefetchRing": 1,
+    "maxConcurrentDownloads": 1,
+    "deduplicateInFlightRequests": true,
+    "retryTemporaryErrors": true,
+    "respectRetryAfter": true
+  },
+  "roadData": {
+    "segmentLengthMeters": 200,
+    "source": "OpenStreetMap",
+    "stableSegmentId": "osm:{country_iso3}:{way_id}:{segment_index}",
+    "geometryFormat": "WGS84 longitude,latitude"
+  },
+  "storage": {
+    "catalog": "tile-index",
+    "rawSourceCache": "server-side",
+    "publishedTileState": "atomic-after-validation",
+    "playerSaveDataSeparate": true
+  }
+}
