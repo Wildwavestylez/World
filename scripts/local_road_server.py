@@ -197,7 +197,20 @@ class RoadRequestHandler(BaseHTTPRequestHandler):
         if not self._valid_host():
             self._send_json(403, {"error": "local host only"})
             return
-        self._send_json(204, {})
+        origin = self.headers.get("Origin", "")
+        allowed = (
+            origin in ("null", "https://wildwavestylez.github.io")
+            or origin.startswith("http://localhost:")
+            or origin.startswith("http://127.0.0.1:")
+        )
+        self.send_response(204)
+        if allowed:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self) -> None:
         if not self._valid_host():
