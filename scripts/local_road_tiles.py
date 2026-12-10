@@ -21,7 +21,7 @@ from pathlib import Path
 import requests
 
 from road_tile_grid import cell_id, cell_indices, cells_for_bbox, expand_cells
-from prepare_road_data import split_way
+from prepare_road_data import haversine, interpolate, split_way
 
 DEFAULT_DB = Path("../road-data/local-roads.sqlite")
 DEFAULT_DEGREES = 0.1
@@ -109,6 +109,22 @@ def make_query(bbox: tuple[float, float, float, float]) -> str:
 way["highway"~"{HIGHWAY_REGEX}"]({south:.8f},{west:.8f},{north:.8f},{east:.8f});
 out geom;
 """
+
+
+def line_midpoint(coords: list[list[float]]) -> tuple[float, float]:
+    """Return the distance midpoint of a segment, not merely its middle vertex."""
+    points = [(float(point[0]), float(point[1])) for point in coords]
+    if len(points) < 2:
+        raise ValueError("a road segment needs at least two coordinates")
+    lengths = [haversine(a, b) for a, b in zip(points, points[1:])]
+    total = sum(lengths)
+    target = total / 2
+    traversed = 0.0
+    for start, end, length in zip(points, points[1:], lengths):
+        if traversed + length >= target and length > 0:
+            return interpolate(start, end, (target - traversed) / length)
+        traversed += length
+    return points[-1]
 
 
 def fetch_payload(
@@ -228,12 +244,12 @@ def save_cell(
                 (way_id, highway, json.dumps(tags, separators=(",", ":")),
                  json.dumps(geometry, separators=(",", ":")), now),
             )
-            # Rebuild all segments for this complete OSM way. Overpass out geom
-            # returns the full way, so segment indexes remain stable across cells.
+            # Overpass out geom returns the full way. Rebuilding the complete way
+            # keeps segment indexes stable when adjacent cells encounter it again.
             connection.execute("DELETE FROM segments WHERE way_id=?", (way_id,))
             for index, (coords, length_m) in enumerate(split_way(geometry, segment_length)):
-                midpoint = coords[len(coords) // 2]
-                lat_index, lon_index = cell_indices(midpoint[1], midpoint[0], degrees)
+                midpoint_lon, midpoint_lat = line_midpoint(coords)
+                lat_index, lon_index = cell_indices(midpoint_lat, midpoint_lon, degrees)
                 segment_cell = cell_id(lat_index, lon_index)
                 segment_id = f"osm:{way_id}:{index}"
                 connection.execute(
