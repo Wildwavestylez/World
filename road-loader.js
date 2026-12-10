@@ -162,11 +162,11 @@
     }
 
     function responseErrorMessage(body) {
-        const xmlMessage = body.match(/<(?:remark|error)[^>]*>([\\s\\S]*?)<\\/(?:remark|error)>/i);
+        const xmlMessage = body.match(/<(?:remark|error)[^>]*>([\s\S]*?)<\/(?:remark|error)>/i);
         if (xmlMessage) {
-            return "Overpass vrátil XML: " + xmlMessage[1].replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ").trim().slice(0, 180);
+            return "Overpass vrátil XML: " + xmlMessage[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
         }
-        if (/^\\s*<\\?xml|^\\s*<!doctype html|^\\s*<html/i.test(body)) {
+        if (/^\s*<\?xml|^\s*<!doctype html|^\s*<html/i.test(body)) {
             return "Overpass vrátil XML/HTML místo JSON (serverová chyba nebo omezení).";
         }
         return "Overpass vrátil neplatná data místo JSON.";
