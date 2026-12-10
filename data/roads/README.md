@@ -5,6 +5,16 @@ road-maintenance layer. The initial coverage is Czechia (CZE), Germany (DEU), an
 Austria (AUT); additional countries can be added in `countries.json` without
 changing the downloader or segmenter.
 
+## Runtime coverage strategy
+
+The intended game runtime is **on-demand geographic tile loading**, not a predefined
+country or named-region rollout. See [REGIONAL_ROAD_DATA.md](REGIONAL_ROAD_DATA.md)
+and [coverage.json](coverage.json). The game requests only grid cells intersecting
+its current viewport plus a small prefetch ring; a server-side queue obtains missing
+OSM geometry and stores validated tiles persistently. The 0.5° country workflow
+below is retained only as a manual bulk-preparation experiment/fallback and is not
+the runtime tile service.
+
 ## Design
 
 - Overpass API is used only by the manual data-preparation workflow, never by the
