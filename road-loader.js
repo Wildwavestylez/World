@@ -47,7 +47,6 @@
     let totalWays = 0;
     let totalSegments = 0;
     const segmentStates = new Map();
-    let selectedSegmentId = null;
     let segmentLayerById = new Map();
     const segmentObjects = new Map();
     let roadGraph = new Map();
@@ -301,14 +300,15 @@
     }
 
     async function saveSegmentState(id, condition) {
-        segmentStates.set(id, condition);
-        openDatabase().then(db => new Promise((resolve, reject) => {
+        const db = await openDatabase();
+        await new Promise((resolve, reject) => {
             const tx = db.transaction("segments", "readwrite");
             tx.objectStore("segments").put({ id, condition, updatedAt: Date.now() });
             tx.oncomplete = resolve;
-            tx.onerror = () => reject(tx.error);
-        })).catch(error => console.warn("Stav opravy se nepodařilo uložit:", error));
-        await Promise.resolve();
+            tx.onerror = () => reject(tx.error || new Error("Uložení stavu silnice selhalo."));
+            tx.onabort = () => reject(tx.error || new Error("Uložení stavu silnice bylo přerušeno."));
+        });
+        segmentStates.set(id, condition);
     }
 
     function redrawRoads() {
@@ -325,11 +325,10 @@
                 segmentObjects.set(segment.id, segment);
                 const condition = segmentStates.get(segment.id) || "red";
                 const colors = { red: "#e53935", orange: "#f39c12", green: "#2e9d50" };
-                const line = L.polyline(segment.coordinates.map(p => [p[1], p[0]]), {
-                    color: colors[condition] || colors.red, weight: selectedSegmentId === segment.id ? 6 : 4,
-                    opacity: 0.92, lineCap: "round", lineJoin: "round", interactive: true
+                L.polyline(segment.coordinates.map(p => [p[1], p[0]]), {
+                    color: colors[condition] || colors.red, weight: 4,
+                    opacity: 0.92, lineCap: "round", lineJoin: "round", interactive: false
                 }).addTo(roadLayer);
-                line.on("click", () => selectSegment(segment, condition));
                 segmentLayerById.set(segment.id, line);
                 count++;
             }
@@ -411,15 +410,20 @@
         return { keys, distance: distances.get(endKey), coordinates: keys.map(key => roadGraph.get(key).point) };
     }
 
-    function nearestNodeForSegment(segment) {
-        let best = null, bestDistance = Infinity;
+    function nearestNodeForSegment(segment, startNode) {
+        let best = null, bestPath = null;
+        const seen = new Set();
         for (const point of segment.coordinates) {
             const node = roadGraph.get(graphNodeKey(point));
-            if (!node) continue;
-            const distance = haversine(point, segment.coordinates[0]);
-            if (distance < bestDistance) { best = node; bestDistance = distance; }
+            if (!node || seen.has(node.key)) continue;
+            seen.add(node.key);
+            const path = shortestPath(startNode.key, node.key);
+            if (path && (!bestPath || path.distance < bestPath.distance)) {
+                best = node;
+                bestPath = path;
+            }
         }
-        return best;
+        return best ? { node: best, path: bestPath } : null;
     }
 
     function updateVehiclePanel(status, task) {
@@ -472,11 +476,11 @@
         let best = null;
         for (const segment of segmentObjects.values()) {
             if ((segmentStates.get(segment.id) || "red") !== "red") continue;
-            const target = nearestNodeForSegment(segment);
+            const target = nearestNodeForSegment(segment, startNode);
             if (!target) continue;
-            const path = shortestPath(startNode.key, target.key);
-            if (!path) continue;
-            if (!best || path.distance < best.path.distance) best = { segment, target, path };
+            if (!best || target.path.distance < best.path.distance) {
+                best = { segment, target: target.node, path: target.path };
+            }
         }
         return best;
     }
