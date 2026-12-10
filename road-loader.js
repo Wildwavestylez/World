@@ -329,7 +329,6 @@
                     color: colors[condition] || colors.red, weight: 4,
                     opacity: 0.92, lineCap: "round", lineJoin: "round", interactive: false
                 }).addTo(roadLayer);
-                segmentLayerById.set(segment.id, line);
                 count++;
             }
         }
@@ -625,7 +624,7 @@
                     totalWays = allWays.size;
                     redrawRoads();
                     if (!vehicleBusy && baseState) maintenanceCycle();
-                    updateStatus("Silnice: " + totalWays.toLocaleString("cs-CZ")
+                    updateStatus("Silnice: " + totalWays.toLocaleString("cs-CZ") +
                         " unikátních silnic, " + totalSegments.toLocaleString("cs-CZ") +
                         " úseků. Uloženo v telefonu: " + cachedTiles.size + " oblastí.", false);
                 } catch (error) {
