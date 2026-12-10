@@ -20,9 +20,13 @@
         "tertiary", "tertiary_link", "unclassified", "residential",
         "living_street", "road"
     ]);
+    // Primary public instance: Private.coffee (formerly Kumi Systems).
+    // VK Maps is a second independent public instance; overpass-api.de is
+    // retained only as a last fallback because its public status is degraded.
     const OVERPASS_ENDPOINTS = [
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter"
+        "https://overpass.private.coffee/api/interpreter",
+        "https://maps.vk.com/osm/tools/overpass/api/interpreter",
+        "https://overpass-api.de/api/interpreter"
     ];
 
     const roadLayer = L.featureGroup().addTo(map);
