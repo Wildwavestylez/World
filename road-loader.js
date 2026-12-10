@@ -28,6 +28,8 @@
     const roadLayer = L.featureGroup().addTo(map);
     const cachedTiles = new Set();
     const queuedTiles = [];
+    const inFlightTiles = new Set();
+    const retryAtByTile = new Map();
     const allWays = new Map();
     let dbPromise;
     let workerRunning = false;
@@ -150,6 +152,26 @@
         return new Promise(resolve => setTimeout(resolve, ms));
     }
 
+    function retryDelayFromHeader(value) {
+        if (!value) return 60000;
+        const seconds = Number(value);
+        if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds, 300) * 1000;
+        const date = Date.parse(value);
+        if (Number.isFinite(date)) return Math.max(1000, Math.min(date - Date.now(), 300000));
+        return 60000;
+    }
+
+    function responseErrorMessage(body) {
+        const xmlMessage = body.match(/<(?:remark|error)[^>]*>([\\s\\S]*?)<\\/(?:remark|error)>/i);
+        if (xmlMessage) {
+            return "Overpass vrátil XML: " + xmlMessage[1].replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ").trim().slice(0, 180);
+        }
+        if (/^\\s*<\\?xml|^\\s*<!doctype html|^\\s*<html/i.test(body)) {
+            return "Overpass vrátil XML/HTML místo JSON (serverová chyba nebo omezení).";
+        }
+        return "Overpass vrátil neplatná data místo JSON.";
+    }
+
     async function fetchTile(tile) {
         const query = '[out:json][timeout:35];way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|road)$"](' +
             tile.south.toFixed(5) + "," + tile.west.toFixed(5) + "," +
@@ -162,17 +184,28 @@
                     method: "POST",
                     headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
                     body: "data=" + encodeURIComponent(query),
-                    signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
+                    signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+                        ? AbortSignal.timeout(45000) : undefined
                 });
                 if (response.status === 429 || response.status === 504) {
-                    const retry = Number(response.headers.get("Retry-After"));
-                    const wait = Number.isFinite(retry) && retry > 0 ? Math.min(retry, 180) * 1000 : 60000;
+                    const wait = retryDelayFromHeader(response.headers.get("Retry-After"));
                     throw Object.assign(new Error("OpenStreetMap žádá o pauzu. Další pokus nejdříve za " +
                         Math.ceil(wait / 1000) + " s."), { waitMs: wait, rateLimited: true });
                 }
-                if (!response.ok) throw new Error("Overpass HTTP " + response.status);
-                const payload = await response.json();
-                if (!payload || !Array.isArray(payload.elements)) throw new Error("Neplatná odpověď Overpass.");
+                if (!response.ok) {
+                    const detail = (await response.text()).replace(/\\s+/g, " ").slice(0, 140);
+                    throw new Error("Overpass HTTP " + response.status + (detail ? ": " + detail : ""));
+                }
+                const body = await response.text();
+                let payload;
+                try {
+                    payload = JSON.parse(body);
+                } catch (_) {
+                    throw new Error(responseErrorMessage(body));
+                }
+                if (!payload || !Array.isArray(payload.elements)) {
+                    throw new Error("Overpass JSON neobsahuje pole elements.");
+                }
                 return payload.elements.filter(element =>
                     element.type === "way" &&
                     element.tags &&
@@ -272,15 +305,17 @@
         try {
             while (queuedTiles.length) {
                 const tile = queuedTiles.shift();
-                if (cachedTiles.has(tile.id)) continue;
-                const wait = Math.max(0, REQUEST_GAP_MS - (Date.now() - lastRequestAt));
-                if (wait) await sleep(wait);
-                lastRequestAt = Date.now();
-                updateStatus("Silnice: načítám oblast " + tile.id + "… (šetřím veřejný server OSM)", false);
+                if (cachedTiles.has(tile.id) || inFlightTiles.has(tile.id)) continue;
+                inFlightTiles.add(tile.id);
                 try {
+                    const wait = Math.max(0, REQUEST_GAP_MS - (Date.now() - lastRequestAt));
+                    if (wait) await sleep(wait);
+                    lastRequestAt = Date.now();
+                    updateStatus("Silnice: načítám oblast " + tile.id + "… (šetřím veřejný server OSM)", false);
                     const ways = await fetchTile(tile);
                     await saveTileAndWays(tile.id, ways);
                     cachedTiles.add(tile.id);
+                    retryAtByTile.delete(tile.id);
                     for (const way of ways) {
                         allWays.set(String(way.id), {
                             id: String(way.id),
@@ -294,18 +329,18 @@
                         " unikátních silnic, " + totalSegments.toLocaleString("cs-CZ") +
                         " úseků. Uloženo v telefonu: " + cachedTiles.size + " oblastí.", false);
                 } catch (error) {
+                    const waitMs = error.rateLimited ? (error.waitMs || 60000) : 30000;
+                    retryAtByTile.set(tile.id, Date.now() + waitMs);
                     if (error.rateLimited) {
-                        queuedTiles.unshift(tile);
-                        updateStatus("Silnice: OpenStreetMap omezil požadavky. Pauza " +
-                            Math.ceil((error.waitMs || 60000) / 1000) +
+                        updateStatus("Silnice: OpenStreetMap omezil požadavky. Oblast " + tile.id +
+                            " zkusím znovu za " + Math.ceil(waitMs / 1000) +
                             " s; hra i uložená data zůstávají dostupné.", true);
-                        await sleep(error.waitMs || 60000);
                     } else {
-                        updateStatus("Silnice: oblast se nepodařilo načíst (" +
-                            (error.message || "síťová chyba") + "). Zkusím to později.", true);
-                        // Avoid hammering endpoints if the phone is offline or the service is down.
-                        await sleep(30000);
+                        updateStatus("Silnice: oblast " + tile.id + " se nepodařilo načíst (" +
+                            (error.message || "síťová chyba") + "). Opakování přibližně za 30 s.", true);
                     }
+                } finally {
+                    inFlightTiles.delete(tile.id);
                 }
             }
         } finally {
@@ -320,8 +355,11 @@
         scanRunning = true;
         try {
             const tiles = tilesForPolygon(polygonPoints);
+            const now = Date.now();
             const fresh = tiles.filter(tile => !cachedTiles.has(tile.id) &&
-                !queuedTiles.some(item => item.id === tile.id));
+                !inFlightTiles.has(tile.id) &&
+                !queuedTiles.some(item => item.id === tile.id) &&
+                now >= (retryAtByTile.get(tile.id) || 0));
             fresh.slice(0, MAX_NEW_TILES_PER_SCAN).forEach(tile => queuedTiles.push(tile));
             const signature = polygonPoints.map(p => Number(p[0]).toFixed(5) + "," +
                 Number(p[1]).toFixed(5)).join("|");
