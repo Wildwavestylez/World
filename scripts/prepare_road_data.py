@@ -20,8 +20,10 @@ DEFAULT_RAW_DIR = Path("../road-source/raw")
 DEFAULT_OUTPUT_DIR = Path("road-output")
 EARTH_RADIUS_M = 6_371_008.8
 HIGHWAY_CLASSES = {
-    "motorway", "trunk", "primary", "secondary", "tertiary",
-    "unclassified", "residential", "living_street",
+    "motorway", "motorway_link", "trunk", "trunk_link",
+    "primary", "primary_link", "secondary", "secondary_link",
+    "tertiary", "tertiary_link", "unclassified", "residential",
+    "living_street", "road",
 }
 
 
