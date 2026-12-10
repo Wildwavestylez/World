@@ -1,0 +1,90 @@
+# Road data for World
+
+This directory defines the source configuration and preparation workflow for the
+road-maintenance layer. The initial coverage is Czechia (CZE), Germany (DEU), and
+Austria (AUT); additional countries can be added in `countries.json` without
+changing the downloader or segmenter.
+
+## Design
+
+- Overpass API is used only by the manual data-preparation workflow, never by the
+  running game.
+- The downloader requests country-clipped 0.5° tiles and caches each raw response
+  outside the repository. Completed tiles are skipped on subsequent runs, so
+  interrupted downloads can be resumed.
+- Country boundaries are selected by their OSM `ISO3166-1` tag and admin level 2.
+- Only drivable road classes are included: motorway, trunk, primary, secondary,
+  tertiary, unclassified, residential, and living_street. Paths, tracks, cycleways,
+  footways, bridleways, and service roads are omitted, matching the intent of the
+  earlier maintenance prototype.
+- The preparation step deduplicates OSM ways with SQLite, splits each way into
+  approximately 200 m segments, and assigns each segment to the tile containing
+  its midpoint.
+- Output is deterministic gzip-compressed NDJSON. Each segment has a stable key
+  in the form `osm:ISO3:way-id:segment-index`.
+- Road geometry is separate from player maintenance state. Red/orange/green
+  status, repair timestamps, vehicles, garages, and money must remain in the
+  game's save data and must never be written into these static source tiles.
+
+## Initial countries and adding more
+
+Edit `countries.json` and add a country entry containing:
+
+- `name`: display name
+- `iso3166_1`: two-letter ISO code used by the OSM country boundary relation
+- `folder`: short lowercase output folder
+- `bbox`: `[south, west, north, east]` in WGS84 degrees
+
+The bounding box only limits which tiles are requested; the OSM country area filter
+keeps ways inside the selected country. Then run the workflow with the added ISO3
+code. Keep tile size at 0.5° initially; smaller tiles can be selected for countries
+or regions where Overpass responses become too large.
+
+## Local preparation
+
+Python 3.10+ and `requests` are required for downloading. The preparation step uses
+only the Python standard library.
+
+```bash
+python -m pip install requests
+python scripts/download_road_data.py --countries CZE DEU AUT
+python scripts/prepare_road_data.py --countries CZE DEU AUT
+```
+
+Defaults keep raw Overpass responses and the SQLite staging database in
+`../road-source`, outside the repository. Prepared files are written to
+`road-output/`.
+
+The downloader is deliberately sequential and pauses between requests. It retries
+temporary Overpass errors and reuses completed cached tiles. Do not increase
+concurrency or remove the delay to force faster bulk downloads.
+
+## GitHub Actions
+
+`.github/workflows/prepare-road-data.yml` is manual-only. It downloads and
+prepares the selected countries, then publishes the manifest and compressed tiles
+to the `road-data` branch. The workflow does not modify `main` or the game.
+
+The `road-data` branch is intended as a static data origin. A future game loader
+can fetch its manifest and only the geographic tiles intersecting the visible map
+or the active game area. The existing game has not yet been connected to this
+dataset; this preparation is intentionally isolated until the format and coverage
+are verified.
+
+## Attribution and licensing
+
+The source is OpenStreetMap. Retain the visible attribution
+**© OpenStreetMap contributors** and link to
+https://www.openstreetmap.org/copyright wherever the road data is displayed.
+OpenStreetMap data is available under the Open Database License (ODbL) 1.0.
+Review the ODbL attribution and database-sharing requirements before distributing
+a substantially modified database or a public extract.
+
+## Safety checks before the first full run
+
+1. Start with one country and inspect the raw tile count and Overpass response sizes.
+2. Confirm that country-area queries return valid results for all three ISO codes.
+3. Check that no tile is truncated or missing its `elements` array.
+4. Compare the segment count and compressed size with expectations before adding
+   more countries.
+5. Keep the original raw cache until the prepared output has been validated.
