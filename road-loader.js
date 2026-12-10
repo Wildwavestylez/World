@@ -6,7 +6,8 @@
     "use strict";
 
     const ROAD_API = "http://127.0.0.1:8765";
-    const TILE_DEGREES = 0.1;
+    let TILE_DEGREES = 0.1;
+    let serviceConfig = null;
     const MAX_CELLS_PER_BATCH = 50;
     const MAX_NEW_CELLS_PER_SCAN = 100;
     const SCAN_INTERVAL_MS = 5000;
@@ -164,6 +165,13 @@
         scanInProgress = true;
 
         try {
+            if (!serviceConfig) {
+                serviceConfig = await apiFetch("/health");
+                const configuredDegrees = Number(serviceConfig.tileDegrees);
+                if (Number.isFinite(configuredDegrees) && configuredDegrees > 0) {
+                    TILE_DEGREES = configuredDegrees;
+                }
+            }
             const signature = polygonSignature(polygonPoints);
             const changed = signature !== lastPolygonSignature;
             const cells = cellsForPolygon(polygonPoints);
