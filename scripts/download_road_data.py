@@ -20,8 +20,9 @@ DEFAULT_CONFIG = Path("data/roads/countries.json")
 DEFAULT_RAW_DIR = Path("../road-source/raw")
 DEFAULT_ENDPOINT = "https://overpass-api.de/api/interpreter"
 HIGHWAY_REGEX = (
-    "^(motorway|trunk|primary|secondary|tertiary|"
-    "unclassified|residential|living_street)$"
+    "^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|"
+    "secondary|secondary_link|tertiary|tertiary_link|unclassified|"
+    "residential|living_street|road)$"
 )
 
 
@@ -83,7 +84,7 @@ def download_tile(session: requests.Session, endpoint: str, iso: str,
                 )
             response.raise_for_status()
             payload = response.json()
-            if payload.get("remark") and not payload.get("elements"):
+            if payload.get("remark"):
                 raise RuntimeError(f"Overpass returned an incomplete response: {payload['remark']}")
             elements = payload.get("elements")
             if not isinstance(elements, list):
