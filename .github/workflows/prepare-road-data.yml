@@ -34,7 +34,7 @@ jobs:
       - name: Restore raw Overpass tile cache
         uses: actions/cache@v4
         with:
-          path: ../road-source/raw
+          path: ${{ runner.temp }}/road-source/raw
           key: road-overpass-${{ inputs.tile_degrees }}-${{ github.run_id }}
           restore-keys: |
             road-overpass-${{ inputs.tile_degrees }}-
@@ -49,24 +49,27 @@ jobs:
         env:
           COUNTRIES: ${{ inputs.countries }}
           TILE_DEGREES: ${{ inputs.tile_degrees }}
+          RAW_DIR: ${{ runner.temp }}/road-source/raw
         run: |
           python scripts/download_road_data.py \
             --countries $COUNTRIES \
             --tile-degrees "$TILE_DEGREES" \
-            --raw-dir ../road-source/raw
+            --raw-dir "$RAW_DIR"
       - name: Prepare deduplicated 200 m segments
         env:
           COUNTRIES: ${{ inputs.countries }}
           TILE_DEGREES: ${{ inputs.tile_degrees }}
           SEGMENT_LENGTH: ${{ inputs.segment_length }}
+          RAW_DIR: ${{ runner.temp }}/road-source/raw
+          DATABASE: ${{ runner.temp }}/road-source/staging.sqlite
         run: |
           python scripts/prepare_road_data.py \
             --countries $COUNTRIES \
             --tile-degrees "$TILE_DEGREES" \
             --segment-length "$SEGMENT_LENGTH" \
-            --raw-dir ../road-source/raw \
+            --raw-dir "$RAW_DIR" \
             --output-dir road-output \
-            --database ../road-source/staging.sqlite
+            --database "$DATABASE"
       - name: Report output size
         run: |
           du -sh road-output
