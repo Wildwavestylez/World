@@ -219,7 +219,12 @@ class RoadRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         params = parse_qs(parsed.query)
         if parsed.path == "/health":
-            self._send_json(200, {"ok": True, "service": "World local road cache"})
+            self._send_json(200, {
+                "ok": True,
+                "service": "World local road cache",
+                "tileDegrees": self.service.degrees,
+                "prefetchRing": self.service.prefetch_ring,
+            })
             return
         if parsed.path in ("/api/roads/status", "/api/roads/segments"):
             raw = params.get("cells", [""])[0]
