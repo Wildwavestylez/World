@@ -67,7 +67,6 @@
 
   <div id="controls">
         <button id="placeBaseButton" onclick="beginBasePlacement()">Umístit základnu 🏚️</button>
-<button id="sendMaintenance" onclick="sendMaintenanceVehicle()">Opravit vybraný úsek</button>
 <button onclick="clearLocalStorage()">Vymazat LocalStorage</button>
     </div>  
     <div id="info">
@@ -83,7 +82,12 @@
             <div id="economyStatus" style="margin-top:6px;font-size:12px;color:#66717d">Daňový příjem se spustí po načtení počtu obyvatel.</div>
         </section>
         <div id="roadPlacementStatus" style="margin-top:8px;font-size:13px;color:#365b36">Po výběru startovní obce umísti základnu 🏚️ kamkoliv uvnitř polygonu.</div>
-        <div style="margin-top:4px;font-size:11px;color:#777">World build: road-repair-1</div>
+        <section id="fleetPanel" style="margin-top:8px;padding:10px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+            <div style="font-weight:700">🚚 Vozový park</div>
+            <div id="vehicleStatus" style="margin-top:4px;font-size:13px">Multicara čeká na základnu.</div>
+            <div id="vehicleTask" style="font-size:12px;color:#66717d">Automatická údržba se spustí po načtení silnic.</div>
+        </section>
+        <div style="margin-top:4px;font-size:11px;color:#777">World build: autonomous-maintenance-1</div>
     </div>
     <div id="startLocationPanel" role="dialog" aria-modal="true" aria-labelledby="startLocationTitle">
         <div id="startLocationCard">
@@ -942,6 +946,15 @@ function renderWallet() {
     }
 }
 
+window.getWorldWalletBalance = () => walletBalance;
+window.spendWorldWallet = amount => {
+    if (!Number.isFinite(amount) || amount < 0 || walletBalance + 1e-8 < amount) return false;
+    walletBalance = Math.max(0, walletBalance - amount);
+    saveWallet();
+    renderWallet();
+    return true;
+};
+
 function tickTaxIncome() {
     const now = Date.now();
     const elapsedSeconds = Math.max(0, (now - lastTaxTickAt) / 1000);
@@ -1132,6 +1145,6 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./road-loader.js?v=20261210-3"></script>
+<script src="./road-loader.js?v=20261211-1"></script>
 </body>
 </html>
