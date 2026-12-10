@@ -31,20 +31,34 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Restore raw Overpass tile cache
+        uses: actions/cache@v4
+        with:
+          path: ../road-source/raw
+          key: road-overpass-${{ inputs.countries }}-${{ inputs.tile_degrees }}-${{ hashFiles('data/roads/countries.json') }}
+          restore-keys: |
+            road-overpass-
       - name: Install downloader dependency
         run: python -m pip install requests
       - name: Download raw Overpass tiles
+        env:
+          COUNTRIES: ${{ inputs.countries }}
+          TILE_DEGREES: ${{ inputs.tile_degrees }}
         run: |
           python scripts/download_road_data.py \
-            --countries ${{ github.event.inputs.countries }} \
-            --tile-degrees ${{ github.event.inputs.tile_degrees }} \
+            --countries $COUNTRIES \
+            --tile-degrees "$TILE_DEGREES" \
             --raw-dir ../road-source/raw
       - name: Prepare deduplicated 200 m segments
+        env:
+          COUNTRIES: ${{ inputs.countries }}
+          TILE_DEGREES: ${{ inputs.tile_degrees }}
+          SEGMENT_LENGTH: ${{ inputs.segment_length }}
         run: |
           python scripts/prepare_road_data.py \
-            --countries ${{ github.event.inputs.countries }} \
-            --tile-degrees ${{ github.event.inputs.tile_degrees }} \
-            --segment-length ${{ github.event.inputs.segment_length }} \
+            --countries $COUNTRIES \
+            --tile-degrees "$TILE_DEGREES" \
+            --segment-length "$SEGMENT_LENGTH" \
             --raw-dir ../road-source/raw \
             --output-dir road-output \
             --database ../road-source/staging.sqlite
