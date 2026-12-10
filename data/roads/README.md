@@ -1,108 +1,81 @@
 # Road data for World
 
-This directory contains two separate road-data workflows:
+The live game uses a **phone-first, browser-only road data loader**. It does not need
+Python, a localhost helper, SQLite, a public game server, or a cloud backend.
 
-1. **Local on-demand runtime data** for the single-player game. The game area is
-   covered gradually as the player's one growing game polygon expands. Missing
-   geographic cells are downloaded to a local SQLite database and reused on revisits.
-2. **Manual country-wide preparation** for offline experiments and dataset checks.
-   This workflow remains separate and does not power the local runtime.
+## Runtime on Android and desktop browsers
 
-The geographic cells described below are only a technical storage/cache grid. They
-are not game territories, and they do not split the growing game polygon.
+Open the published game normally through GitHub Pages:
 
-## Local on-demand road tiles
+https://wildwavestylez.github.io/World/
 
-Python 3.10+ and `requests` are required. The game talks to a small helper bound only
-to `127.0.0.1`; this is a local process, not a public/cloud server. Start it before
-opening the game:
+The browser-side `road-loader.js`:
 
-```bash
-python -m pip install requests
-python scripts/local_road_server.py
-```
+- follows the existing single, growing game polygon;
+- requests small 0.02° geographic cache cells from OpenStreetMap through Overpass;
+- processes requests sequentially, with a 10-second minimum gap;
+- pauses when Overpass rate-limits the client and respects the returned
+  `Retry-After` where available;
+- stores downloaded tile markers and deduplicated OSM ways in IndexedDB;
+- reuses cached road data after the browser is closed and reopened;
+- splits ways into approximately 200 m stable segments for rendering.
 
-Then open the game's `index.html` (or its GitHub Pages version). The browser-side
-`road-loader.js` reads the bounds of the existing growing polygon, asks the helper
-for missing geographic cells, and renders ready road segments inside that same
-polygon. The browser never contacts Overpass directly.
+The IndexedDB database is named `world-road-cache`, with `tiles` and `ways`
+stores. It belongs to the browser profile and device. Clearing browser site data,
+using private browsing, or switching browsers can remove or separate this cache.
+The player's existing game save remains separate in LocalStorage.
 
-For manual testing without the game, the downloader can also be run directly:
+The first visit needs an internet connection to fetch roads. Previously cached
+roads remain available offline, while new geographic areas need a connection.
+Overpass is a shared public service: requests are deliberately slow and best-effort.
+If the service is unavailable or blocks browser requests, the game still runs but
+new road geometry cannot be downloaded until a later retry.
 
-```bash
-# Download one requested viewport (no extra prefetch ring by default):
-python scripts/local_road_tiles.py --bbox 49.10 13.90 49.20 14.00 --prefetch-ring 0
+## Geographic grid versus game territory
 
-# Or request exact cells:
-python scripts/local_road_tiles.py --cells lat491_lon139 lat491_lon140
-
-# Run the local tests:
-python -m unittest discover -s scripts -p 'test_*.py'
-```
-
-By default, the local database is written to `../road-data/local-roads.sqlite`,
-outside the Git repository. It contains:
-
-- a tile catalog with `missing`/`ready`/`error` state and source metadata;
-- compressed raw Overpass responses and SHA-256 checksums;
-- deduplicated complete OSM ways;
-- repairable road segments of approximately 200 m, with stable IDs;
-- a separate geometry store, not mixed with player repairs, vehicles, money, or saves.
-
-The downloader is sequential, uses low request volume, retries temporary errors,
-uses a fallback endpoint only for temporary failures, and respects HTTP 429
-`Retry-After` rather than switching providers to bypass a rate limit. Ready cells are
-skipped on later runs. A failed refresh does not replace a previously ready cell.
-
-The first version is a **local downloader and persistent data store**. It is not yet
-connected to `index.html`; game-side viewport detection, tile loading, and rendering
-are a separate integration step. The game must never make direct Overpass requests.
+The game polygon is the one custom gameplay territory and grows according to the
+game's own rules. The 0.02° grid is only a technical download/cache index. It does
+not define game polygons, administrative boundaries, municipalities, or progression
+areas.
 
 ## Road data and segment model
 
-- Source: OpenStreetMap.
+- Source: OpenStreetMap via the Overpass API.
 - Initial road classes: motorway, trunk, primary, secondary, tertiary, unclassified,
-  residential, living_street, and road, including their `_link` variants where
-  applicable.
-- Each complete OSM way is deduplicated by its global OSM way ID.
+  residential, living_street, and road, including their `_link` variants.
+- Complete OSM ways are deduplicated by global OSM way ID in IndexedDB.
 - Ways are split into approximately 200 m segments.
-- A segment is assigned to the geographic cell containing its midpoint.
-- Stable local runtime segment IDs use `osm:way-id:segment-index`.
-- Road geometry is immutable source data. Road condition, maintenance history,
-  work orders, vehicles, garages, materials, and money belong in the game save.
+- Stable segment IDs use `osm:{way_id}:{segment_index}`.
+- Road geometry is source data. Road condition, maintenance history, work orders,
+  vehicles, garages, materials, money, and progression belong in the game save.
 
-## Manual country-wide preparation
+## Developer-only data preparation
 
-The older bulk workflow downloads country-clipped 0.5° tiles for countries listed in
-`countries.json`, deduplicates ways in SQLite, splits them into segments, and exports
-gzip-compressed NDJSON. It is retained for controlled experiments and offline
-dataset validation; it is not the runtime loader.
+The Python scripts in `scripts/` remain available for controlled bulk-data
+experiments and offline dataset preparation. They are **not required** to run the
+published game on a phone and are not called by `road-loader.js`.
+
+The manual country-wide workflow downloads country-clipped tiles, deduplicates ways
+in SQLite, splits them into segments, and exports gzip-compressed NDJSON:
 
 ```bash
 python -m pip install requests
 python scripts/download_road_data.py --countries CZE DEU AUT
 python scripts/prepare_road_data.py --countries CZE DEU AUT
+python -m unittest discover -s scripts -p 'test_*.py'
 ```
 
-Raw source files and the staging database default to `../road-source`, outside the
-repository. Prepared output is written to `road-output/`.
-
-The manual GitHub Actions workflow can publish a complete static snapshot to the
-`road-data` branch. That branch is not the local runtime database and must not be
-treated as a live tile service.
+The manual GitHub Actions workflow can publish a static snapshot to the
+`road-data` branch. That snapshot is not the live mobile cache.
 
 ## Configuration
 
-`coverage.json` defines the local grid size, prefetch ring, sequential request policy,
-segment length, stable ID format, and local SQLite paths. The 0.1° grid is an initial
-engineering choice to benchmark; changing it later must preserve deterministic
-segment assignment and cache migration rules.
-
-`countries.json` applies only to the separate country-wide bulk workflow.
+`coverage.json` documents the browser runtime grid, request policy, segment length,
+stable IDs, and IndexedDB storage.
 
 ## OSM attribution and licensing
 
 Display **© OpenStreetMap contributors** with a link to
-https://www.openstreetmap.org/copyright wherever the road data is shown. OpenStreetMap
+https://www.openstreetmap.org/copyright wherever road data is shown. OpenStreetMap
 data is available under the Open Database License (ODbL) 1.0. Review attribution and
 database-sharing requirements before distributing derived databases or extracts.
