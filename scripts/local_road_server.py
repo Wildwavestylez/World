@@ -40,6 +40,7 @@ class RoadTileService:
         self.jobs: queue.Queue[str] = queue.Queue()
         self.lock = threading.Lock()
         self.states: dict[str, str] = {}
+        self.paused = False
         self.worker = threading.Thread(target=self._work, daemon=True, name="world-road-downloader")
         self.worker.start()
 
@@ -89,7 +90,9 @@ class RoadTileService:
             for value in cells:
                 row = rows.get(value)
                 state = self.states.get(value)
-                if state:
+                if state == "queued" and self.paused:
+                    status = "paused"
+                elif state:
                     status = state
                 elif row:
                     status = row["status"]
@@ -128,9 +131,12 @@ class RoadTileService:
 
     def _work(self) -> None:
         while True:
+            while self.paused:
+                time.sleep(1)
             value = self.jobs.get()
             with self.lock:
                 self.states[value] = "downloading"
+            stop_after_rate_limit = False
             try:
                 connection = init_db(self.database)
                 try:
@@ -138,23 +144,31 @@ class RoadTileService:
                         connection, [value], self.endpoints, self.degrees,
                         self.delay, self.segment_length, force=True
                     )
+                    if result["failed"]:
+                        row = connection.execute(
+                            "SELECT error FROM tiles WHERE cell_id=?", (value,)
+                        ).fetchone()
+                        stop_after_rate_limit = bool(
+                            row and row["error"] and "HTTP 429" in row["error"]
+                        )
                 finally:
                     connection.close()
-                if result["failed"]:
-                    state = "error"
-                else:
-                    state = "ready"
+                state = "error" if result["failed"] else "ready"
             except Exception:
                 state = "error"
             finally:
                 with self.lock:
                     self.states[value] = state
+                    if stop_after_rate_limit:
+                        self.paused = True
                 self.jobs.task_done()
                 # Keep terminal states briefly visible to the browser, then let
                 # SQLite become the authoritative source on the next status read.
                 timer = threading.Timer(3.0, self._clear_state, args=(value, state))
                 timer.daemon = True
                 timer.start()
+                if stop_after_rate_limit:
+                    print("[road-local] queue paused after HTTP 429; restart the helper later to resume.")
 
     def _clear_state(self, value: str, expected: str) -> None:
         with self.lock:
@@ -224,6 +238,7 @@ class RoadRequestHandler(BaseHTTPRequestHandler):
                 "service": "World local road cache",
                 "tileDegrees": self.service.degrees,
                 "prefetchRing": self.service.prefetch_ring,
+                "paused": self.service.paused,
             })
             return
         if parsed.path in ("/api/roads/status", "/api/roads/segments"):
