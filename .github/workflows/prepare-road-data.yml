@@ -1,0 +1,73 @@
+name: Prepare road maintenance data
+
+on:
+  workflow_dispatch:
+    inputs:
+      countries:
+        description: "ISO3 country codes from data/roads/countries.json"
+        required: true
+        default: "CZE DEU AUT"
+        type: string
+      tile_degrees:
+        description: "Overpass request/output tile size in degrees"
+        required: true
+        default: "0.5"
+        type: string
+      segment_length:
+        description: "Target road segment length in meters"
+        required: true
+        default: "200"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install downloader dependency
+        run: python -m pip install requests
+      - name: Download raw Overpass tiles
+        run: |
+          python scripts/download_road_data.py \
+            --countries ${{ github.event.inputs.countries }} \
+            --tile-degrees ${{ github.event.inputs.tile_degrees }} \
+            --raw-dir ../road-source/raw
+      - name: Prepare deduplicated 200 m segments
+        run: |
+          python scripts/prepare_road_data.py \
+            --countries ${{ github.event.inputs.countries }} \
+            --tile-degrees ${{ github.event.inputs.tile_degrees }} \
+            --segment-length ${{ github.event.inputs.segment_length }} \
+            --raw-dir ../road-source/raw \
+            --output-dir road-output \
+            --database ../road-source/staging.sqlite
+      - name: Report output size
+        run: |
+          du -sh road-output
+          find road-output -type f -printf '%s %p\n' | sort -nr | head -20
+      - name: Upload prepared data for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: road-data-prepared
+          path: road-output/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish static road tiles to road-data branch
+        run: |
+          mkdir -p ../road-publish
+          cp -r road-output/. ../road-publish/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan road-data
+          git rm -rf . >/dev/null 2>&1 || true
+          cp -r ../road-publish/. .
+          git add -A
+          git commit -m "Publish prepared OSM road tiles"
+          git push --force origin HEAD:road-data
