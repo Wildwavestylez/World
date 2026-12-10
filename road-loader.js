@@ -532,8 +532,7 @@
             updateVehiclePanel("čeká", "V okolí základny zatím není načtená žádná silnice.");
             return;
         }
-        const currentPoint = vehiclePosition || nearest.node.point;
-        const currentNode = nearestGraphNode([currentPoint[1], currentPoint[0]]);
+        const currentNode = vehiclePosition ? nearestGraphNode(vehiclePosition) : nearest;
         if (!currentNode) return;
         const path = shortestPath(currentNode.node.key, nearest.node.key);
         if (path) {
@@ -554,7 +553,7 @@
                 updateVehiclePanel("v základně", "V okolí základny není silniční síť.");
                 return;
             }
-            const origin = vehiclePosition ? nearestGraphNode([vehiclePosition[1], vehiclePosition[0]]) : base;
+            const origin = vehiclePosition ? nearestGraphNode(vehiclePosition) : base;
             if (!origin) return;
             const job = findNearestRedJob(origin.node);
             if (!job) {
