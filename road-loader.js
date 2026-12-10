@@ -432,21 +432,16 @@
         if (taskNode) taskNode.textContent = task || "";
     }
 
-    function renderVehicleMarker(point, headingPoint) {
+    function renderVehicleMarker(point) {
         if (!vehicleMarker) {
             const icon = L.divIcon({
                 className: "maintenance-vehicle-marker",
-                html: '<div style="font-size:25px;line-height:28px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚚</div>',
+                html: '<div style="font-size:25px;line-height:28px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff;transform:none">🚚</div>',
                 iconSize: [30, 30], iconAnchor: [15, 15]
             });
             vehicleMarker = L.marker([point[1], point[0]], { icon, interactive: false, zIndexOffset: 1000 }).addTo(map);
         } else {
             vehicleMarker.setLatLng([point[1], point[0]]);
-        }
-        if (headingPoint) {
-            const angle = Math.atan2(headingPoint[0] - point[0], headingPoint[1] - point[1]) * 180 / Math.PI;
-            const node = vehicleMarker.getElement()?.querySelector("div");
-            if (node) node.style.transform = "rotate(" + angle + "deg)";
         }
     }
 
