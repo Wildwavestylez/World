@@ -17,7 +17,6 @@
     const allSegments = new Map();
     const roadLayer = L.featureGroup().addTo(map);
     let lastPolygonSignature = "";
-    let serviceAvailable = false;
     let scanInProgress = false;
 
     const statusNode = document.createElement("div");
@@ -31,11 +30,6 @@
         '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (road data)'
     );
 
-    function cellIndex(value) {
-        // Tiny epsilon keeps exact upper bounds exclusive despite JS float noise.
-        return Math.floor((value + 1e-10) / TILE_DEGREES);
-    }
-
     function cellsForPolygon(points) {
         if (!Array.isArray(points) || points.length < 3) return [];
         const latitudes = points.map(point => Number(point[0]));
@@ -47,9 +41,9 @@
         const west = Math.min(...longitudes);
         const east = Math.max(...longitudes);
         const firstLat = Math.floor(south / TILE_DEGREES);
-        const lastLat = cellIndex(north - 1e-10);
+        const lastLat = Math.floor((north - 1e-9) / TILE_DEGREES);
         const firstLon = Math.floor(west / TILE_DEGREES);
-        const lastLon = cellIndex(east - 1e-10);
+        const lastLon = Math.floor((east - 1e-9) / TILE_DEGREES);
         const cells = [];
 
         for (let lat = firstLat; lat <= lastLat; lat++) {
@@ -61,7 +55,6 @@
     }
 
     function polygonSignature(points) {
-        // Round to 5 decimal places; avoid work on every tiny animation movement.
         return points.map(point =>
             Number(point[0]).toFixed(5) + "," + Number(point[1]).toFixed(5)
         ).join("|");
@@ -131,7 +124,6 @@
                 interactive: false
             }).addTo(roadLayer);
         }
-        roadLayer.bringToBack();
         if (typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
     }
 
@@ -144,6 +136,9 @@
             for (const cell of (result.cells || [])) {
                 if (cell.status === "ready" && !loadedCells.has(cell.cellId)) {
                     ready.push(cell.cellId);
+                } else if (cell.status === "error" || cell.status === "missing") {
+                    // Let the next scan retry failed cells or cells whose helper restarted.
+                    requestedCells.delete(cell.cellId);
                 }
             }
         }
@@ -161,7 +156,8 @@
     }
 
     async function scanPolygon() {
-        if (scanInProgress || typeof awaitingStartingLocation !== "undefined" && awaitingStartingLocation) {
+        if (scanInProgress ||
+            (typeof awaitingStartingLocation !== "undefined" && awaitingStartingLocation)) {
             return;
         }
         if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
@@ -174,7 +170,6 @@
             const queued = await enqueueCells(cells);
             await loadReadyCells([...requestedCells]);
 
-            serviceAvailable = true;
             const pending = [...requestedCells].length - loadedCells.size;
             statusNode.style.color = "#365b36";
             statusNode.textContent = "Silnice: " + allSegments.size.toLocaleString("cs-CZ") +
@@ -186,7 +181,6 @@
                 redrawRoads();
             }
         } catch (error) {
-            serviceAvailable = false;
             statusNode.style.color = "#9a4d16";
             statusNode.textContent =
                 "Silnice: spusť lokální helper (python scripts/local_road_server.py). " +
@@ -196,10 +190,7 @@
         }
     }
 
-    // Initial request after the existing game has initialized its polygon.
     setTimeout(scanPolygon, 1200);
-    // The existing polygon grows continuously. A slow scan only requests new cells,
-    // never repeats ready downloads, and does not interfere with the 400 ms game loop.
     setInterval(scanPolygon, SCAN_INTERVAL_MS);
     map.on("moveend", scanPolygon);
 
