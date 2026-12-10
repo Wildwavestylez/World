@@ -532,7 +532,9 @@ function renderBaseMarker() {
         iconSize: [36, 36], iconAnchor: [18, 30]
     });
     baseMarker = L.marker(baseState.coordinates, { icon, title: "Startovní základna", draggable: false }).addTo(map);
-    baseMarker.bindPopup("🏚️ Startovní základna<br>🚚 Multicara – připravena k údržbě");
+    baseMarker.bindPopup("🏚️ Startovní základna<br>🚚 Jedna stará Multicara – připravena k údržbě");
+    const button = document.getElementById("placeBaseButton");
+    if (button) button.textContent = "Základna 🏚️ umístěna";
 }
 function beginBasePlacement() {
     if (!awaitingBasePlacement && baseState) {
@@ -543,9 +545,8 @@ function beginBasePlacement() {
     basePlacementMode = true;
     const button = document.getElementById("placeBaseButton");
     if (button) button.textContent = "Klikni do polygonu pro umístění 🏚️";
-    if (typeof roadPlacementStatus !== "undefined" && roadPlacementStatus) {
-        roadPlacementStatus.textContent = "Vyber místo uvnitř modrého polygonu. Základnu můžeš umístit kamkoliv v jeho hranicích.";
-    }
+    const placementStatus = document.getElementById("roadPlacementStatus");
+    if (placementStatus) placementStatus.textContent = "Vyber místo uvnitř modrého polygonu. Základnu můžeš umístit kamkoliv v jeho hranicích.";
 }
 map.on("click", function(event) {
     if (!basePlacementMode) return;
@@ -562,9 +563,8 @@ map.on("click", function(event) {
     const button = document.getElementById("placeBaseButton");
     if (button) button.textContent = "Základna 🏚️ umístěna";
     if (typeof saveGameState === "function") saveGameState();
-    if (typeof roadPlacementStatus !== "undefined" && roadPlacementStatus) {
-        roadPlacementStatus.textContent = "Základna je připravena. Máš jednu starou Multicaru – může opravovat červené úseky na oranžové.";
-    }
+    const placementStatus = document.getElementById("roadPlacementStatus");
+    if (placementStatus) placementStatus.textContent = "Základna je připravena. Máš jednu starou Multicaru – může opravovat červené úseky na oranžové.";
 });
 if (baseState) {
     awaitingBasePlacement = false;
