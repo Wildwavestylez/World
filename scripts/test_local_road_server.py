@@ -31,6 +31,8 @@ class LocalRoadServerTests(unittest.TestCase):
             payload = json.loads(response.read())
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["service"], "World local road cache")
+        self.assertEqual(payload["tileDegrees"], 0.1)
+        self.assertEqual(payload["prefetchRing"], 0)
 
     def test_missing_tile_status_is_reported(self):
         statuses = self.service.get_status(["lat491_lon139"])
