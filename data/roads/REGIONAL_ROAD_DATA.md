@@ -61,17 +61,25 @@ sizes and map performance before changing it.
 10. If a download fails, its status remains retryable. A previously ready tile is
     never replaced by a failed refresh.
 
-The initial local command-line downloader is:
+The local helper is started with:
 
 ```bash
 python -m pip install requests
-python scripts/local_road_tiles.py --bbox SOUTH WEST NORTH EAST
+python scripts/local_road_server.py
 ```
 
-It also accepts explicit cell IDs using `--cells`. The default database path is
-`../road-data/local-roads.sqlite`, outside the Git repository. The command has a
-per-run cell cap, sequential requests, a delay between successful requests, temporary
-error retries, endpoint failover, and strict HTTP 429 Retry-After handling.
+It binds only to `127.0.0.1:8765`. The game-side `road-loader.js` reads the bounds of
+the existing growing polygon, asks the helper for missing cells, polls their status,
+and loads ready segments for display. The browser never queries Overpass. The helper
+uses a background sequential worker and a local SQLite database. Its API is limited
+to local status, request, and segment-read operations.
+
+For direct command-line testing, `scripts/local_road_tiles.py` also accepts a
+viewport using `--bbox SOUTH WEST NORTH EAST` or explicit cell IDs using `--cells`.
+The default database path is `../road-data/local-roads.sqlite`, outside the Git
+repository. The downloader has a per-run cell cap, sequential requests, a delay
+between successful requests, temporary error retries, endpoint failover, and strict
+HTTP 429 Retry-After handling.
 
 ## OSM ways and tile boundaries
 
