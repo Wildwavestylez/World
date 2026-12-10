@@ -41,7 +41,7 @@ jobs:
             road-overpass-${{ inputs.tile_degrees }}-
       - name: Validate scripts and country configuration
         run: |
-          python -c "import ast, pathlib; [ast.parse(pathlib.Path(p).read_text(encoding='utf-8')) for p in ['scripts/download_road_data.py', 'scripts/prepare_road_data.py']]"
+          python -c "import ast, pathlib; [ast.parse(pathlib.Path(p).read_text(encoding='utf-8')) for p in ['scripts/download_road_data.py', 'scripts/prepare_road_data.py', 'scripts/road_tile_grid.py', 'scripts/validate_road_coverage.py']]"
           python -m json.tool data/roads/countries.json >/dev/null
           python -m json.tool data/roads/coverage.json >/dev/null
           python scripts/validate_road_coverage.py
