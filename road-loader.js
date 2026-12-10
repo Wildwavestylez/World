@@ -1,220 +1,353 @@
-/* Local road tile loader for World.
- * Talks only to the user's localhost helper; never calls Overpass from the browser.
- * All roads are rendered only as part of the one existing, growing game polygon.
+/* Phone-first OSM road loader for World.
+ * Runs in the browser, requests one small geographic tile at a time,
+ * and persists raw road ways in IndexedDB on this device.
+ * The geographic cache grid is NOT the game's custom polygon territory.
  */
 (() => {
     "use strict";
 
-    const ROAD_API = "http://127.0.0.1:8765";
-    let TILE_DEGREES = 0.1;
-    let serviceConfig = null;
-    let lastHealthCheck = 0;
-    const MAX_CELLS_PER_BATCH = 50;
-    const MAX_NEW_CELLS_PER_SCAN = 100;
-    const SCAN_INTERVAL_MS = 5000;
+    const TILE_DEGREES = 0.02;
+    const SEGMENT_LENGTH_M = 200;
+    const SCAN_INTERVAL_MS = 12000;
+    const REQUEST_GAP_MS = 10000;
+    const MAX_NEW_TILES_PER_SCAN = 8;
+    const DB_NAME = "world-road-cache";
+    const DB_VERSION = 1;
     const STATUS_ID = "roadDataStatus";
+    const HIGHWAY_CLASSES = new Set([
+        "motorway", "motorway_link", "trunk", "trunk_link",
+        "primary", "primary_link", "secondary", "secondary_link",
+        "tertiary", "tertiary_link", "unclassified", "residential",
+        "living_street", "road"
+    ]);
+    const OVERPASS_ENDPOINTS = [
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
+    ];
 
-    const requestedCells = new Set();
-    const loadedCells = new Set();
-    const allSegments = new Map();
     const roadLayer = L.featureGroup().addTo(map);
+    const cachedTiles = new Set();
+    const queuedTiles = [];
+    const allWays = new Map();
+    let dbPromise;
+    let workerRunning = false;
+    let scanRunning = false;
     let lastPolygonSignature = "";
-    let scanInProgress = false;
+    let lastRequestAt = 0;
+    let totalWays = 0;
+    let totalSegments = 0;
 
     const statusNode = document.createElement("div");
     statusNode.id = STATUS_ID;
-    statusNode.style.cssText = "margin-top:6px;font-size:13px;color:#555";
-    statusNode.textContent = "Silnice: čekám na lokální datovou službu…";
+    statusNode.style.cssText = "margin-top:6px;font-size:13px;color:#365b36;line-height:1.4";
+    statusNode.textContent = "Silnice: připravuji mobilní cache…";
     const infoNode = document.getElementById("info");
     if (infoNode) infoNode.appendChild(statusNode);
 
     map.attributionControl.addAttribution(
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (road data)'
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (silniční data)'
     );
 
-    function cellsForPolygon(points) {
+    function openDatabase() {
+        if (dbPromise) return dbPromise;
+        dbPromise = new Promise((resolve, reject) => {
+            if (!("indexedDB" in window)) {
+                reject(new Error("Tento prohlížeč nepodporuje místní ukládání silnic."));
+                return;
+            }
+            const request = indexedDB.open(DB_NAME, DB_VERSION);
+            request.onupgradeneeded = () => {
+                const db = request.result;
+                if (!db.objectStoreNames.contains("tiles")) {
+                    db.createObjectStore("tiles", { keyPath: "id" });
+                }
+                if (!db.objectStoreNames.contains("ways")) {
+                    db.createObjectStore("ways", { keyPath: "id" });
+                }
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error || new Error("Nelze otevřít IndexedDB."));
+        });
+        return dbPromise;
+    }
+
+    async function readAll(storeName) {
+        const db = await openDatabase();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(storeName, "readonly");
+            const request = tx.objectStore(storeName).getAll();
+            request.onsuccess = () => resolve(request.result || []);
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    async function saveTileAndWays(tileId, ways) {
+        const db = await openDatabase();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(["tiles", "ways"], "readwrite");
+            tx.objectStore("tiles").put({ id: tileId, savedAt: Date.now(), wayCount: ways.length });
+            const store = tx.objectStore("ways");
+            for (const way of ways) {
+                store.put({
+                    id: String(way.id),
+                    highway: way.tags.highway,
+                    coordinates: way.geometry.map(p => [Number(p.lon), Number(p.lat)])
+                });
+            }
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error || new Error("Uložení silnic selhalo."));
+            tx.onabort = () => reject(tx.error || new Error("Uložení silnic bylo přerušeno."));
+        });
+    }
+
+    function tileId(latIndex, lonIndex) {
+        return "lat" + latIndex + "_lon" + lonIndex;
+    }
+
+    function tilesForPolygon(points) {
         if (!Array.isArray(points) || points.length < 3) return [];
-        const latitudes = points.map(point => Number(point[0]));
-        const longitudes = points.map(point => Number(point[1]));
-        if (![...latitudes, ...longitudes].every(Number.isFinite)) return [];
-
-        const south = Math.min(...latitudes);
-        const north = Math.max(...latitudes);
-        const west = Math.min(...longitudes);
-        const east = Math.max(...longitudes);
-        const firstLat = Math.floor(south / TILE_DEGREES);
-        const lastLat = Math.floor((north - 1e-9) / TILE_DEGREES);
-        const firstLon = Math.floor(west / TILE_DEGREES);
-        const lastLon = Math.floor((east - 1e-9) / TILE_DEGREES);
-        const cells = [];
-
-        for (let lat = firstLat; lat <= lastLat; lat++) {
-            for (let lon = firstLon; lon <= lastLon; lon++) {
-                cells.push("lat" + lat + "_lon" + lon);
+        const lats = points.map(p => Number(p[0]));
+        const lons = points.map(p => Number(p[1]));
+        if (![...lats, ...lons].every(Number.isFinite)) return [];
+        const south = Math.min(...lats), north = Math.max(...lats);
+        const west = Math.min(...lons), east = Math.max(...lons);
+        const minLat = Math.floor(south / TILE_DEGREES);
+        const maxLat = Math.floor((north - 1e-10) / TILE_DEGREES);
+        const minLon = Math.floor(west / TILE_DEGREES);
+        const maxLon = Math.floor((east - 1e-10) / TILE_DEGREES);
+        const result = [];
+        for (let lat = minLat; lat <= maxLat; lat++) {
+            for (let lon = minLon; lon <= maxLon; lon++) {
+                const center = [(lat + 0.5) * TILE_DEGREES, (lon + 0.5) * TILE_DEGREES];
+                if (typeof isPointInPolygon !== "function" || isPointInPolygon(center, points) ||
+                    isPointInPolygon([(lat + 0.1) * TILE_DEGREES, (lon + 0.1) * TILE_DEGREES], points)) {
+                    result.push({
+                        id: tileId(lat, lon),
+                        south: lat * TILE_DEGREES,
+                        west: lon * TILE_DEGREES,
+                        north: (lat + 1) * TILE_DEGREES,
+                        east: (lon + 1) * TILE_DEGREES
+                    });
+                }
             }
         }
-        return cells;
+        return result;
     }
 
-    function polygonSignature(points) {
-        return points.map(point =>
-            Number(point[0]).toFixed(5) + "," + Number(point[1]).toFixed(5)
-        ).join("|");
+    function sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
     }
 
-    async function apiFetch(path, options = {}) {
-        const response = await fetch(ROAD_API + path, {
-            cache: "no-store",
-            ...options
-        });
-        if (!response.ok) {
-            const detail = await response.text().catch(() => "");
-            throw new Error("Lokální silniční služba HTTP " + response.status +
-                (detail ? ": " + detail.slice(0, 180) : ""));
+    async function fetchTile(tile) {
+        const query = '[out:json][timeout:35];way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|road)$"](' +
+            tile.south.toFixed(5) + "," + tile.west.toFixed(5) + "," +
+            tile.north.toFixed(5) + "," + tile.east.toFixed(5) +
+            ');out body geom;';
+        let lastError;
+        for (const endpoint of OVERPASS_ENDPOINTS) {
+            try {
+                const response = await fetch(endpoint, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+                    body: "data=" + encodeURIComponent(query),
+                    signal: AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
+                });
+                if (response.status === 429 || response.status === 504) {
+                    const retry = Number(response.headers.get("Retry-After"));
+                    const wait = Number.isFinite(retry) && retry > 0 ? Math.min(retry, 180) * 1000 : 60000;
+                    throw Object.assign(new Error("OpenStreetMap žádá o pauzu. Další pokus nejdříve za " +
+                        Math.ceil(wait / 1000) + " s."), { waitMs: wait, rateLimited: true });
+                }
+                if (!response.ok) throw new Error("Overpass HTTP " + response.status);
+                const payload = await response.json();
+                if (!payload || !Array.isArray(payload.elements)) throw new Error("Neplatná odpověď Overpass.");
+                return payload.elements.filter(element =>
+                    element.type === "way" &&
+                    element.tags &&
+                    HIGHWAY_CLASSES.has(element.tags.highway) &&
+                    Array.isArray(element.geometry) &&
+                    element.geometry.length >= 2
+                );
+            } catch (error) {
+                lastError = error;
+                if (error.rateLimited) throw error;
+            }
         }
-        return response.json();
+        throw lastError || new Error("Silniční data nejsou momentálně dostupná.");
     }
 
-    async function enqueueCells(cells) {
-        const fresh = cells.filter(cell => !requestedCells.has(cell));
-        const batch = fresh.slice(0, MAX_NEW_CELLS_PER_SCAN);
-        if (!batch.length) return 0;
+    function haversine(a, b) {
+        const rad = value => value * Math.PI / 180;
+        const dLat = rad(b[1] - a[1]);
+        const dLon = rad(b[0] - a[0]);
+        const lat1 = rad(a[1]), lat2 = rad(b[1]);
+        const h = Math.sin(dLat / 2) ** 2 +
+            Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+        return 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(h)));
+    }
 
-        let queued = 0;
-        for (let offset = 0; offset < batch.length; offset += MAX_CELLS_PER_BATCH) {
-            const group = batch.slice(offset, offset + MAX_CELLS_PER_BATCH);
-            const result = await apiFetch("/api/roads/request", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ cells: group })
-            });
-            group.forEach(cell => requestedCells.add(cell));
-            queued += (result.accepted || []).length;
+    function interpolate(a, b, fraction) {
+        return [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction];
+    }
+
+    function splitWay(way) {
+        const points = way.coordinates;
+        if (!Array.isArray(points) || points.length < 2) return [];
+        const output = [];
+        let current = [points[0]];
+        let accumulated = 0;
+        let index = 0;
+        for (let i = 1; i < points.length; i++) {
+            let start = current[current.length - 1];
+            const end = points[i];
+            let remaining = haversine(start, end);
+            if (remaining <= 0) continue;
+            while (accumulated + remaining >= SEGMENT_LENGTH_M) {
+                const cut = interpolate(start, end, (SEGMENT_LENGTH_M - accumulated) / remaining);
+                current.push(cut);
+                output.push({ id: "osm:" + way.id + ":" + index++, highway: way.highway,
+                    lengthM: SEGMENT_LENGTH_M, coordinates: current });
+                current = [cut];
+                start = cut;
+                remaining = haversine(start, end);
+                accumulated = 0;
+            }
+            current.push(end);
+            accumulated += remaining;
         }
-        return queued;
+        if (current.length >= 2 && accumulated > 1) {
+            output.push({ id: "osm:" + way.id + ":" + index, highway: way.highway,
+                lengthM: Math.round(accumulated * 10) / 10, coordinates: current });
+        }
+        return output;
     }
 
-    function segmentMidpoint(segment) {
-        const coords = segment.coordinates || [];
-        if (coords.length < 2) return null;
-        const first = coords[0];
-        const last = coords[coords.length - 1];
-        return [(Number(first[1]) + Number(last[1])) / 2,
-                (Number(first[0]) + Number(last[0])) / 2];
-    }
-
-    function segmentIsInsidePolygon(segment, points) {
-        const midpoint = segmentMidpoint(segment);
-        if (!midpoint || typeof isPointInPolygon !== "function") return false;
-        return isPointInPolygon(midpoint, points);
+    function segmentInsidePolygon(segment, points) {
+        const coords = segment.coordinates;
+        if (!coords || coords.length < 2) return false;
+        const mid = coords[Math.floor(coords.length / 2)];
+        return typeof isPointInPolygon === "function" && isPointInPolygon([mid[1], mid[0]], points);
     }
 
     function redrawRoads() {
         roadLayer.clearLayers();
         if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
-
-        for (const segment of allSegments.values()) {
-            if (!segmentIsInsidePolygon(segment, polygonPoints)) continue;
-            const latLngs = (segment.coordinates || []).map(point => [point[1], point[0]]);
-            if (latLngs.length < 2) continue;
-            L.polyline(latLngs, {
-                color: "#657786",
-                weight: 2,
-                opacity: 0.8,
-                lineCap: "round",
-                lineJoin: "round",
-                interactive: false
-            }).addTo(roadLayer);
+        const seen = new Set();
+        let count = 0;
+        for (const way of allWays.values()) {
+            for (const segment of splitWay(way)) {
+                if (seen.has(segment.id) || !segmentInsidePolygon(segment, polygonPoints)) continue;
+                seen.add(segment.id);
+                L.polyline(segment.coordinates.map(p => [p[1], p[0]]), {
+                    color: "#657786", weight: 2, opacity: 0.82,
+                    lineCap: "round", lineJoin: "round", interactive: false
+                }).addTo(roadLayer);
+                count++;
+            }
         }
+        totalSegments = count;
         if (typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
     }
 
-    async function loadReadyCells(cells) {
-        const ready = [];
-        let pausedCount = 0;
-        for (let offset = 0; offset < cells.length; offset += MAX_CELLS_PER_BATCH) {
-            const group = cells.slice(offset, offset + MAX_CELLS_PER_BATCH);
-            const query = encodeURIComponent(group.join(","));
-            const result = await apiFetch("/api/roads/status?cells=" + query);
-            for (const cell of (result.cells || [])) {
-                if (cell.status === "ready" && !loadedCells.has(cell.cellId)) {
-                    ready.push(cell.cellId);
-                } else if (cell.status === "paused") {
-                    pausedCount++;
-                } else if (cell.status === "error" || cell.status === "missing") {
-                    // Let the next scan retry failed cells or cells whose helper restarted.
-                    requestedCells.delete(cell.cellId);
+    function updateStatus(message, warning) {
+        statusNode.style.color = warning ? "#9a4d16" : "#365b36";
+        statusNode.textContent = message;
+    }
+
+    async function runQueue() {
+        if (workerRunning) return;
+        workerRunning = true;
+        try {
+            while (queuedTiles.length) {
+                const tile = queuedTiles.shift();
+                if (cachedTiles.has(tile.id)) continue;
+                const wait = Math.max(0, REQUEST_GAP_MS - (Date.now() - lastRequestAt));
+                if (wait) await sleep(wait);
+                lastRequestAt = Date.now();
+                updateStatus("Silnice: načítám oblast " + tile.id + "… (šetřím veřejný server OSM)", false);
+                try {
+                    const ways = await fetchTile(tile);
+                    await saveTileAndWays(tile.id, ways);
+                    cachedTiles.add(tile.id);
+                    for (const way of ways) {
+                        allWays.set(String(way.id), {
+                            id: String(way.id),
+                            highway: way.tags.highway,
+                            coordinates: way.geometry.map(p => [Number(p.lon), Number(p.lat)])
+                        });
+                    }
+                    totalWays = allWays.size;
+                    redrawRoads();
+                    updateStatus("Silnice: " + totalWays.toLocaleString("cs-CZ") +
+                        " unikátních silnic, " + totalSegments.toLocaleString("cs-CZ") +
+                        " úseků. Uloženo v telefonu: " + cachedTiles.size + " oblastí.", false);
+                } catch (error) {
+                    if (error.rateLimited) {
+                        queuedTiles.unshift(tile);
+                        updateStatus("Silnice: OpenStreetMap omezil požadavky. Pauza " +
+                            Math.ceil((error.waitMs || 60000) / 1000) +
+                            " s; hra i uložená data zůstávají dostupné.", true);
+                        await sleep(error.waitMs || 60000);
+                    } else {
+                        updateStatus("Silnice: oblast se nepodařilo načíst (" +
+                            (error.message || "síťová chyba") + "). Zkusím to později.", true);
+                        // Avoid hammering endpoints if the phone is offline or the service is down.
+                        await sleep(30000);
+                    }
                 }
             }
+        } finally {
+            workerRunning = false;
         }
-
-        for (let offset = 0; offset < ready.length; offset += MAX_CELLS_PER_BATCH) {
-            const group = ready.slice(offset, offset + MAX_CELLS_PER_BATCH);
-            const query = encodeURIComponent(group.join(","));
-            const result = await apiFetch("/api/roads/segments?cells=" + query);
-            for (const segment of (result.segments || [])) {
-                allSegments.set(segment.id, segment);
-            }
-            group.forEach(cell => loadedCells.add(cell));
-        }
-        if (ready.length) redrawRoads();
-        return pausedCount;
     }
 
     async function scanPolygon() {
-        if (scanInProgress ||
-            (typeof awaitingStartingLocation !== "undefined" && awaitingStartingLocation)) {
-            return;
-        }
-        if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
-        scanInProgress = true;
-
+        if (scanRunning ||
+            (typeof awaitingStartingLocation !== "undefined" && awaitingStartingLocation) ||
+            !Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
+        scanRunning = true;
         try {
-            if (!serviceConfig || Date.now() - lastHealthCheck > 30000) {
-                serviceConfig = await apiFetch("/health");
-                lastHealthCheck = Date.now();
-                const configuredDegrees = Number(serviceConfig.tileDegrees);
-                if (Number.isFinite(configuredDegrees) && configuredDegrees > 0) {
-                    TILE_DEGREES = configuredDegrees;
-                }
-            }
-            const signature = polygonSignature(polygonPoints);
-            const changed = signature !== lastPolygonSignature;
-            const cells = cellsForPolygon(polygonPoints);
-            const queued = await enqueueCells(cells);
-            const pausedCount = await loadReadyCells([...requestedCells]);
-
-            const pending = [...requestedCells].length - loadedCells.size;
-            if (serviceConfig.paused || pausedCount > 0) {
-                statusNode.style.color = "#9a4d16";
-                statusNode.textContent = "Silnice: stahování pozastaveno kvůli limitu OpenStreetMap (HTTP 429). " +
-                    "Restartuj lokální helper později; již uložené silnice zůstávají dostupné.";
-            } else {
-                statusNode.style.color = "#365b36";
-                statusNode.textContent = "Silnice: " + allSegments.size.toLocaleString("cs-CZ") +
-                    " úseků načteno; " + pending.toLocaleString("cs-CZ") +
-                    " dlaždic čeká na dokončení." +
-                    (queued ? " Nově zařazeno: " + queued + "." : "");
-            }
-            if (changed) {
+            const tiles = tilesForPolygon(polygonPoints);
+            const fresh = tiles.filter(tile => !cachedTiles.has(tile.id) &&
+                !queuedTiles.some(item => item.id === tile.id));
+            fresh.slice(0, MAX_NEW_TILES_PER_SCAN).forEach(tile => queuedTiles.push(tile));
+            const signature = polygonPoints.map(p => Number(p[0]).toFixed(5) + "," +
+                Number(p[1]).toFixed(5)).join("|");
+            if (signature !== lastPolygonSignature) {
                 lastPolygonSignature = signature;
                 redrawRoads();
             }
+            if (fresh.length) {
+                updateStatus("Silnice: " + totalWays.toLocaleString("cs-CZ") +
+                    " unikátních silnic; čeká " + queuedTiles.length +
+                    " oblastí. Nová data se stahují postupně.", false);
+            }
+            runQueue();
         } catch (error) {
-            statusNode.style.color = "#9a4d16";
-            statusNode.textContent =
-                "Silnice: spusť lokální helper (python scripts/local_road_server.py). " +
-                (error.message || "");
+            updateStatus("Silnice: " + (error.message || "chyba místní cache"), true);
         } finally {
-            scanInProgress = false;
+            scanRunning = false;
         }
     }
 
-    setTimeout(scanPolygon, 1200);
-    setInterval(scanPolygon, SCAN_INTERVAL_MS);
-    map.on("moveend", scanPolygon);
+    async function init() {
+        try {
+            const [tiles, ways] = await Promise.all([readAll("tiles"), readAll("ways")]);
+            tiles.forEach(tile => cachedTiles.add(tile.id));
+            ways.forEach(way => allWays.set(String(way.id), way));
+            totalWays = allWays.size;
+            redrawRoads();
+            updateStatus("Silnice: obnoveno z telefonu " + totalWays.toLocaleString("cs-CZ") +
+                " unikátních silnic / " + cachedTiles.size + " uložených oblastí. " +
+                "Nová data se doplňují podle růstu území.", false);
+            scanPolygon();
+            setInterval(scanPolygon, SCAN_INTERVAL_MS);
+            map.on("moveend", scanPolygon);
+        } catch (error) {
+            updateStatus("Silnice: místní cache není dostupná – " +
+                (error.message || "zkontroluj nastavení prohlížeče").toString(), true);
+        }
+    }
 
-    window.addEventListener("beforeunload", () => {
-        roadLayer.clearLayers();
-    });
+    init();
 })();
