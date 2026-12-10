@@ -4,7 +4,7 @@
   "coordinateSystem": "WGS84",
   "tileGrid": {
     "degrees": 0.1,
-    "idFormat": "z{zoom}-x{x}-y{y}",
+    "idFormat": "lat{lat_index}_lon{lon_index}",
     "note": "Geographic grid cells are storage/query units, not named regions or administrative boundaries."
   },
   "requestPolicy": {
