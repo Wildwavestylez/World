@@ -8,7 +8,7 @@ def sample():
         "schemaVersion": 1,
         "strategy": "on-demand-geographic-tiles",
         "coordinateSystem": "WGS84",
-        "tileGrid": {"degrees": 0.1, "idFormat": "z{zoom}-x{x}-y{y}"},
+        "tileGrid": {"degrees": 0.1, "idFormat": "lat{lat_index}_lon{lon_index}"},
         "requestPolicy": {
             "prefetchRing": 1,
             "maxConcurrentDownloads": 1,
