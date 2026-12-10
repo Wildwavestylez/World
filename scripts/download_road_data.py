@@ -107,7 +107,12 @@ def download_tile(session: requests.Session, endpoints: tuple[str, ...], iso: st
                         file=sys.stderr,
                     )
                     time.sleep(delay)
-                    continue
+                    if attempt < 2:
+                        continue
+                    raise requests.HTTPError(
+                        "Overpass rate limit persisted after waiting; stopping without switching providers",
+                        response=response,
+                    )
 
                 if response.status_code in (502, 503, 504):
                     raise requests.HTTPError(
