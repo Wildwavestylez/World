@@ -371,12 +371,12 @@ let localGrowthNoise = {};
 // Lokální expanzní vlna: po 1000 tazích zesílí náhodnou oblast po 20 průchodech hranice.
 const EXPANSION_WAVE_START_TURN = 1000;
 const EXPANSION_WAVE_ROTATIONS = 20;
-const expansionWaveBonuses = [300,260,230,210,180,150,120,90,60,36,16];
+const expansionWaveBonuses = [1350,1260,1170,1103,1035,990,945,878,810,743,675,608,540,473,405,338,270,216,162,117,72];
 let expansionWave = null;
 let waveRotationCount = 0;
 let nextExpansionWaveTurn = EXPANSION_WAVE_START_TURN;
 
-// Samostatná vizuální vrstva: 10 hran před kotevním vrcholem a 10 za ním.
+// Samostatná vizuální vrstva: 20 hran před kotevním vrcholem a 20 za ním.
 const expansionWaveLayer = L.featureGroup().addTo(map);
 function updateExpansionWaveHighlight() {
     expansionWaveLayer.clearLayers();
@@ -385,9 +385,9 @@ function updateExpansionWaveHighlight() {
     const count = polygonPoints.length;
     const anchorIndex = ((Math.floor(expansionWave.anchorIndex || 0) % count) + count) % count;
 
-    // Kotevní vrchol je střed: 10 vrcholů na každou stranu, celkem 20 hran.
+    // Kotevní vrchol je střed: 20 vrcholů na každou stranu, celkem 40 hran.
     const edgeIndexes = new Set();
-    for (let offset = -10; offset < 10; offset++) {
+    for (let offset = -20; offset < 20; offset++) {
         edgeIndexes.add((anchorIndex + offset + count) % count);
     }
 
@@ -504,11 +504,8 @@ function getExpansionWaveBonus(points, index) {
     const neighborDistance = Math.abs(offset);
     if (neighborDistance >= expansionWaveBonuses.length) return 0;
 
-    // Prvních 5 oběhů rozjezd, 10 oběhů plná síla, posledních 5 postupné utlumení.
-    let phase = 1;
-    if (waveRotationCount < 5) phase = (waveRotationCount+1)/5;
-    else if (waveRotationCount >= 15) phase = Math.max(0,(20-waveRotationCount)/5);
-    return expansionWaveBonuses[neighborDistance] * phase;
+    // Vlna jede po celou dobu své aktivní fáze na plný výkon.
+    return expansionWaveBonuses[neighborDistance];
 }
 
 function projectPolygon(points) {
@@ -699,8 +696,11 @@ function expandPolygon() {
     const localNoise=previousNoise*0.82+noiseTarget*0.18;
     localGrowthNoise[key]=localNoise;
 
-    // Průměrný základní posun přibližně 50 m za tah; směrové násobitele a nepravidelnost zachováváme.
-    const baseStep=45+Math.random()*10;
+    // Od 1 000 km² zvyšujeme základní krok na 200–250 m; ostatní násobitele zůstávají zachované.
+    const currentAreaKm2 = calculatePolygonArea(polygonPoints);
+    const baseStep = currentAreaKm2 >= 1000
+        ? 200 + Math.random() * 50
+        : 45 + Math.random() * 10;
     const pulse=Math.random()<0.07?(1.12+Math.random()*0.18):1;
     const waveBonus = getExpansionWaveBonus(original,index);
     const distance=baseStep*multiplier*localNoise*pulse + waveBonus;
