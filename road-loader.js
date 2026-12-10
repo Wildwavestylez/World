@@ -473,16 +473,52 @@
     }
 
     function findNearestRedJob(startNode) {
+        const distances = new Map([[startNode.key, 0]]);
+        const previous = new Map();
+        const pending = new Set([startNode.key]);
+        while (pending.size) {
+            let current = null, bestDistance = Infinity;
+            for (const key of pending) {
+                const value = distances.get(key);
+                if (value < bestDistance) { bestDistance = value; current = key; }
+            }
+            if (current === null) break;
+            pending.delete(current);
+            for (const edge of roadGraph.get(current).edges) {
+                const candidate = bestDistance + edge.length;
+                if (candidate < (distances.get(edge.to) ?? Infinity)) {
+                    distances.set(edge.to, candidate);
+                    previous.set(edge.to, current);
+                    pending.add(edge.to);
+                }
+            }
+        }
+
         let best = null;
         for (const segment of segmentObjects.values()) {
             if ((segmentStates.get(segment.id) || "red") !== "red") continue;
-            const target = nearestNodeForSegment(segment, startNode);
-            if (!target) continue;
-            if (!best || target.path.distance < best.path.distance) {
-                best = { segment, target: target.node, path: target.path };
+            for (const point of segment.coordinates) {
+                const key = graphNodeKey(point);
+                const distance = distances.get(key);
+                if (distance === undefined || (best && distance >= best.distance)) continue;
+                best = { segment, targetKey: key, distance };
             }
         }
-        return best;
+        if (!best) return null;
+        const keys = [];
+        let cursor = best.targetKey;
+        while (cursor) {
+            keys.push(cursor);
+            if (cursor === startNode.key) break;
+            cursor = previous.get(cursor);
+        }
+        if (keys[keys.length - 1] !== startNode.key) return null;
+        keys.reverse();
+        return {
+            segment: best.segment,
+            target: roadGraph.get(best.targetKey),
+            path: { keys, distance: best.distance, coordinates: keys.map(key => roadGraph.get(key).point) }
+        };
     }
 
     function repairCost(segment) {
