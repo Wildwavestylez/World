@@ -8,7 +8,7 @@
     "note": "Geographic cells are local storage/query units only. They are not game territories or administrative boundaries."
   },
   "requestPolicy": {
-    "prefetchRing": 1,
+    "prefetchRing": 0,
     "maxConcurrentDownloads": 1,
     "deduplicateInFlightRequests": true,
     "retryTemporaryErrors": true,
@@ -21,10 +21,20 @@
     "stableSegmentId": "osm:{way_id}:{segment_index}",
     "geometryFormat": "WGS84 longitude,latitude",
     "highwayClasses": [
-      "motorway", "motorway_link", "trunk", "trunk_link",
-      "primary", "primary_link", "secondary", "secondary_link",
-      "tertiary", "tertiary_link", "unclassified", "residential",
-      "living_street", "road"
+      "motorway",
+      "motorway_link",
+      "trunk",
+      "trunk_link",
+      "primary",
+      "primary_link",
+      "secondary",
+      "secondary_link",
+      "tertiary",
+      "tertiary_link",
+      "unclassified",
+      "residential",
+      "living_street",
+      "road"
     ]
   },
   "storage": {
