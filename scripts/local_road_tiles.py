@@ -175,6 +175,11 @@ def fetch_payload(
                 if "HTTP 429" in str(exc):
                     raise
                 last_error = exc
+            except requests.HTTPError as exc:
+                status = exc.response.status_code if exc.response is not None else None
+                if status not in (500, 502, 503, 504):
+                    raise RuntimeError(f"Non-retryable Overpass HTTP {status}") from exc
+                last_error = exc
             except (requests.RequestException, ValueError) as exc:
                 last_error = exc
             if attempt < 2:
