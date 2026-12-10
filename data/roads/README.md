@@ -50,6 +50,7 @@ only the Python standard library.
 python -m pip install requests
 python scripts/download_road_data.py --countries CZE DEU AUT
 python scripts/prepare_road_data.py --countries CZE DEU AUT
+python -m unittest discover -s scripts -p 'test_*.py'
 ```
 
 Defaults keep raw Overpass responses and the SQLite staging database in
