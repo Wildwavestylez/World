@@ -68,11 +68,17 @@ to the `road-data` branch. The workflow does not modify `main` or the game.
 GitHub Actions caches the raw Overpass tiles between successful runs, allowing
 later runs to reuse previously downloaded tiles instead of querying them again.
 
-The `road-data` branch is intended as a static data origin. A future game loader
-can fetch its manifest and only the geographic tiles intersecting the visible map
-or the active game area. The existing game has not yet been connected to this
-dataset; this preparation is intentionally isolated until the format and coverage
-are verified.
+The `road-data` branch is a complete static data snapshot: each workflow run
+replaces its contents with the countries selected for that run. When adding a
+country, include all countries that should remain published in the same
+`countries` input (for example, `CZE DEU AUT FRA`), not just the newly added
+country. The Actions cache can reuse previously downloaded raw tiles, so including
+existing countries does not necessarily mean querying Overpass again.
+
+A future game loader can fetch the manifest and only the geographic tiles
+intersecting the visible map or active game area. The existing game has not yet
+been connected to this dataset; this preparation is intentionally isolated until
+the format and coverage are verified.
 
 ## Attribution and licensing
 
