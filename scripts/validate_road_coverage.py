@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-DEFAULT_CONFIG = Path("data/roads/regions.json")
+DEFAULT_CONFIG = Path("data/roads/coverage.json")
 
 
 def validate(data: dict) -> list[str]:
