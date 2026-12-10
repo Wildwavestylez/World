@@ -57,17 +57,22 @@ Defaults keep raw Overpass responses and the SQLite staging database in
 `../road-source`, outside the repository. Prepared files are written to
 `road-output/`.
 
-The downloader is deliberately sequential and pauses between requests. It retries
-temporary Overpass errors and reuses completed cached tiles. Do not increase
-concurrency or remove the delay to force faster bulk downloads.
+The downloader is deliberately sequential and pauses between requests. It uses
+multiple global Overpass instances in failover order, retries temporary server
+errors, and respects HTTP 429 Retry-After responses rather than bypassing rate
+limits. Completed tiles are cached and reused. GitHub Actions saves the partial
+cache even when a run fails, so a later run can resume instead of starting over.
+Do not increase concurrency or remove the delay to force faster bulk downloads.
+Public Overpass instances are best-effort shared services; for recurring large-scale
+production extraction, prefer regional OSM extracts or a dedicated provider.
 
 ## GitHub Actions
 
 `.github/workflows/prepare-road-data.yml` is manual-only. It downloads and
 prepares the selected countries, then publishes the manifest and compressed tiles
 to the `road-data` branch. The workflow does not modify `main` or the game.
-GitHub Actions caches the raw Overpass tiles between successful runs, allowing
-later runs to reuse previously downloaded tiles instead of querying them again.
+GitHub Actions caches raw Overpass tiles between runs, including interrupted runs,
+allowing later runs to reuse already downloaded tiles instead of querying them again.
 
 The `road-data` branch is a complete static data snapshot: each workflow run
 replaces its contents with the countries selected for that run. When adding a
