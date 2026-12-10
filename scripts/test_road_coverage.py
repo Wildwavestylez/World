@@ -5,33 +5,32 @@ from validate_road_coverage import validate
 
 def sample():
     return {
-        "schemaVersion": 2,
-        "strategy": "local-on-demand-geographic-tiles",
+        "schemaVersion": 3,
+        "strategy": "browser-on-demand-osm-tiles",
         "coordinateSystem": "WGS84",
-        "tileGrid": {"degrees": 0.1, "idFormat": "lat{lat_index}_lon{lon_index}"},
+        "tileGrid": {"degrees": 0.02, "idFormat": "lat{lat_index}_lon{lon_index}"},
         "requestPolicy": {
-            "prefetchRing": 1,
-            "maxConcurrentDownloads": 1,
-            "maxCellsPerRun": 100,
-            "deduplicateInFlightRequests": True,
-            "retryTemporaryErrors": True,
+            "clientSideSequentialRequests": True,
+            "minimumRequestGapSeconds": 10,
+            "maxNewTilesPerScan": 8,
             "respectRetryAfter": True
         },
         "roadData": {
             "segmentLengthMeters": 200,
-            "source": "OpenStreetMap",
+            "source": "OpenStreetMap via Overpass API",
             "stableSegmentId": "osm:{way_id}:{segment_index}"
         },
         "storage": {
-            "catalog": "local-sqlite",
-            "rawSourceCache": "compressed-in-sqlite",
+            "catalog": "IndexedDB",
+            "serverRequired": False,
+            "desktopHelperRequired": False,
             "playerSaveDataSeparate": True
         }
     }
 
 
 class RoadCoverageConfigTests(unittest.TestCase):
-    def test_valid_config(self):
+    def test_valid_mobile_config(self):
         self.assertEqual(validate(sample()), [])
 
     def test_rejects_server_side_strategy(self):
@@ -44,15 +43,20 @@ class RoadCoverageConfigTests(unittest.TestCase):
         data["tileGrid"]["degrees"] = 5
         self.assertTrue(any("tileGrid.degrees" in error for error in validate(data)))
 
-    def test_requires_request_deduplication(self):
+    def test_requires_sequential_browser_requests(self):
         data = sample()
-        data["requestPolicy"]["deduplicateInFlightRequests"] = False
-        self.assertTrue(any("deduplicateInFlightRequests" in error for error in validate(data)))
+        data["requestPolicy"]["clientSideSequentialRequests"] = False
+        self.assertTrue(any("sequential" in error for error in validate(data)))
 
-    def test_requires_sequential_local_downloads(self):
+    def test_requires_respect_for_rate_limits(self):
         data = sample()
-        data["requestPolicy"]["maxConcurrentDownloads"] = 2
-        self.assertTrue(any("maxConcurrentDownloads" in error for error in validate(data)))
+        data["requestPolicy"]["respectRetryAfter"] = False
+        self.assertTrue(any("respectRetryAfter" in error for error in validate(data)))
+
+    def test_rejects_required_desktop_helper(self):
+        data = sample()
+        data["storage"]["desktopHelperRequired"] = True
+        self.assertTrue(any("desktopHelperRequired" in error for error in validate(data)))
 
     def test_keeps_player_saves_separate(self):
         data = sample()
