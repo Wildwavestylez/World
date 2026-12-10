@@ -690,6 +690,7 @@
             updateStatus("Silnice: obnoveno z telefonu " + totalWays.toLocaleString("cs-CZ") +
                 " unikátních silnic / " + cachedTiles.size + " uložených oblastí. " +
                 "Nová data se doplňují podle růstu území.", false);
+            startMaintenanceAutomation();
             scanPolygon();
             setInterval(scanPolygon, SCAN_INTERVAL_MS);
             map.on("moveend", scanPolygon);
