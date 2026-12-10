@@ -13,13 +13,25 @@ are not game territories, and they do not split the growing game polygon.
 
 ## Local on-demand road tiles
 
-Python 3.10+ and `requests` are required for the local downloader.
+Python 3.10+ and `requests` are required. The game talks to a small helper bound only
+to `127.0.0.1`; this is a local process, not a public/cloud server. Start it before
+opening the game:
 
 ```bash
 python -m pip install requests
+python scripts/local_road_server.py
+```
 
-# Download the visible map area plus one surrounding cell ring:
-python scripts/local_road_tiles.py --bbox 49.10 13.90 49.20 14.00
+Then open the game's `index.html` (or its GitHub Pages version). The browser-side
+`road-loader.js` reads the bounds of the existing growing polygon, asks the helper
+for missing geographic cells, and renders ready road segments inside that same
+polygon. The browser never contacts Overpass directly.
+
+For manual testing without the game, the downloader can also be run directly:
+
+```bash
+# Download one requested viewport (no extra prefetch ring by default):
+python scripts/local_road_tiles.py --bbox 49.10 13.90 49.20 14.00 --prefetch-ring 0
 
 # Or request exact cells:
 python scripts/local_road_tiles.py --cells lat491_lon139 lat491_lon140
