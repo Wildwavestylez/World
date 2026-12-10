@@ -960,12 +960,14 @@ function unlockBlockedPoints() {
         if (!awaitingStartingLocation) setTimeout(() => refreshPopulationEstimate(true), 3000);
         setInterval(() => refreshPopulationEstimate(false), POPULATION_REFRESH_MS);
 
+        // Klidnější tempo expanze: jeden pohyb každé 2 sekundy.
+        // Tím se sníží frekvence aktualizací polygonu a navázaných systémů.
         setInterval(() => {
             if (!awaitingStartingLocation) {
                 expandPolygon();
                 unlockBlockedPoints();
             }
-        }, 400);
+        }, 2000);
 
 
 function clearLocalStorage() {
