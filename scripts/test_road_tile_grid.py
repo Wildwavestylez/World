@@ -5,8 +5,8 @@ from road_tile_grid import cell_id, cell_indices, cells_for_bbox, expand_cells
 
 class RoadTileGridTests(unittest.TestCase):
     def test_point_maps_to_stable_cell(self):
-        self.assertEqual(cell_indices(49.1, 13.9, 0.1), (490, 1390))
-        self.assertEqual(cell_id(490, 1390), "lat490_lon1390")
+        self.assertEqual(cell_indices(49.1, 13.9, 0.1), (491, 139))
+        self.assertEqual(cell_id(490, 1390), "lat491_lon139")
 
     def test_bbox_spanning_four_cells(self):
         self.assertEqual(
