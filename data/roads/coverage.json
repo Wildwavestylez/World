@@ -1,23 +1,22 @@
 {
-  "schemaVersion": 2,
-  "strategy": "local-on-demand-geographic-tiles",
+  "schemaVersion": 3,
+  "strategy": "browser-on-demand-osm-tiles",
   "coordinateSystem": "WGS84",
   "tileGrid": {
-    "degrees": 0.1,
+    "degrees": 0.02,
     "idFormat": "lat{lat_index}_lon{lon_index}",
-    "note": "Geographic cells are local storage/query units only. They are not game territories or administrative boundaries."
+    "note": "Geographic cache cells are technical storage/query units only. They are not game territories or administrative boundaries."
   },
   "requestPolicy": {
-    "prefetchRing": 0,
-    "maxConcurrentDownloads": 1,
-    "deduplicateInFlightRequests": true,
-    "retryTemporaryErrors": true,
+    "clientSideSequentialRequests": true,
+    "minimumRequestGapSeconds": 10,
+    "maxNewTilesPerScan": 8,
     "respectRetryAfter": true,
-    "maxCellsPerRun": 100
+    "retryAfterRateLimit": true
   },
   "roadData": {
     "segmentLengthMeters": 200,
-    "source": "OpenStreetMap",
+    "source": "OpenStreetMap via Overpass API",
     "stableSegmentId": "osm:{way_id}:{segment_index}",
     "geometryFormat": "WGS84 longitude,latitude",
     "highwayClasses": [
@@ -38,10 +37,12 @@
     ]
   },
   "storage": {
-    "catalog": "local-sqlite",
-    "databasePath": "../road-data/local-roads.sqlite",
-    "rawSourceCache": "compressed-in-sqlite",
-    "tilePublication": "transactional-after-validation",
-    "playerSaveDataSeparate": true
+    "catalog": "IndexedDB",
+    "databaseName": "world-road-cache",
+    "stores": ["tiles", "ways"],
+    "persistsAcrossBrowserRestarts": true,
+    "playerSaveDataSeparate": true,
+    "serverRequired": false,
+    "desktopHelperRequired": false
   }
 }
