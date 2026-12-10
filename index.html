@@ -43,6 +43,23 @@
         }
         #startLocationButton:disabled { opacity: .55; }
         #startLocationStatus { min-height: 20px; margin-top: 10px; font-size: 13px; color: #555; }
+        /* Phone layout: keep the map usable and controls easy to tap. */
+        #controls {
+            display: flex; flex-wrap: wrap; gap: 8px;
+            padding: 10px; background: #f4f6f8;
+        }
+        #controls button {
+            min-height: 44px; padding: 10px 13px; border: 0; border-radius: 9px;
+            background: #1769aa; color: #fff; font-size: 14px; touch-action: manipulation;
+        }
+        #info { padding: 10px 12px; font-size: 14px; line-height: 1.45; }
+        #map { height: 68vh; height: 68dvh; min-height: 300px; }
+        @media (max-width: 700px) {
+            #map { height: 62vh; height: 62dvh; min-height: 280px; }
+            #controls button { flex: 1 1 calc(50% - 8px); font-size: 13px; }
+            #info { font-size: 13px; padding: 8px 10px; }
+            .leaflet-control-zoom a { width: 40px !important; height: 40px !important; line-height: 40px !important; }
+        }
     </style>
 </head>
 <body>
