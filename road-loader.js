@@ -8,6 +8,7 @@
     const ROAD_API = "http://127.0.0.1:8765";
     let TILE_DEGREES = 0.1;
     let serviceConfig = null;
+    let lastHealthCheck = 0;
     const MAX_CELLS_PER_BATCH = 50;
     const MAX_NEW_CELLS_PER_SCAN = 100;
     const SCAN_INTERVAL_MS = 5000;
@@ -130,6 +131,7 @@
 
     async function loadReadyCells(cells) {
         const ready = [];
+        let pausedCount = 0;
         for (let offset = 0; offset < cells.length; offset += MAX_CELLS_PER_BATCH) {
             const group = cells.slice(offset, offset + MAX_CELLS_PER_BATCH);
             const query = encodeURIComponent(group.join(","));
@@ -137,6 +139,8 @@
             for (const cell of (result.cells || [])) {
                 if (cell.status === "ready" && !loadedCells.has(cell.cellId)) {
                     ready.push(cell.cellId);
+                } else if (cell.status === "paused") {
+                    pausedCount++;
                 } else if (cell.status === "error" || cell.status === "missing") {
                     // Let the next scan retry failed cells or cells whose helper restarted.
                     requestedCells.delete(cell.cellId);
@@ -154,6 +158,7 @@
             group.forEach(cell => loadedCells.add(cell));
         }
         if (ready.length) redrawRoads();
+        return pausedCount;
     }
 
     async function scanPolygon() {
@@ -165,8 +170,9 @@
         scanInProgress = true;
 
         try {
-            if (!serviceConfig) {
+            if (!serviceConfig || Date.now() - lastHealthCheck > 30000) {
                 serviceConfig = await apiFetch("/health");
+                lastHealthCheck = Date.now();
                 const configuredDegrees = Number(serviceConfig.tileDegrees);
                 if (Number.isFinite(configuredDegrees) && configuredDegrees > 0) {
                     TILE_DEGREES = configuredDegrees;
@@ -176,14 +182,20 @@
             const changed = signature !== lastPolygonSignature;
             const cells = cellsForPolygon(polygonPoints);
             const queued = await enqueueCells(cells);
-            await loadReadyCells([...requestedCells]);
+            const pausedCount = await loadReadyCells([...requestedCells]);
 
             const pending = [...requestedCells].length - loadedCells.size;
-            statusNode.style.color = "#365b36";
-            statusNode.textContent = "Silnice: " + allSegments.size.toLocaleString("cs-CZ") +
-                " úseků načteno; " + pending.toLocaleString("cs-CZ") +
-                " dlaždic čeká na dokončení." +
-                (queued ? " Nově zařazeno: " + queued + "." : "");
+            if (serviceConfig.paused || pausedCount > 0) {
+                statusNode.style.color = "#9a4d16";
+                statusNode.textContent = "Silnice: stahování pozastaveno kvůli limitu OpenStreetMap (HTTP 429). " +
+                    "Restartuj lokální helper později; již uložené silnice zůstávají dostupné.";
+            } else {
+                statusNode.style.color = "#365b36";
+                statusNode.textContent = "Silnice: " + allSegments.size.toLocaleString("cs-CZ") +
+                    " úseků načteno; " + pending.toLocaleString("cs-CZ") +
+                    " dlaždic čeká na dokončení." +
+                    (queued ? " Nově zařazeno: " + queued + "." : "");
+            }
             if (changed) {
                 lastPolygonSignature = signature;
                 redrawRoads();
