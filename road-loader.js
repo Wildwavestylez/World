@@ -118,15 +118,27 @@
         const result = [];
         for (let lat = minLat; lat <= maxLat; lat++) {
             for (let lon = minLon; lon <= maxLon; lon++) {
-                const center = [(lat + 0.5) * TILE_DEGREES, (lon + 0.5) * TILE_DEGREES];
-                if (typeof isPointInPolygon !== "function" || isPointInPolygon(center, points) ||
-                    isPointInPolygon([(lat + 0.1) * TILE_DEGREES, (lon + 0.1) * TILE_DEGREES], points)) {
+                const southEdge = lat * TILE_DEGREES;
+                const westEdge = lon * TILE_DEGREES;
+                const northEdge = (lat + 1) * TILE_DEGREES;
+                const eastEdge = (lon + 1) * TILE_DEGREES;
+                const corners = [
+                    [southEdge, westEdge], [southEdge, eastEdge],
+                    [northEdge, westEdge], [northEdge, eastEdge],
+                    [(southEdge + northEdge) / 2, (westEdge + eastEdge) / 2]
+                ];
+                const cornerInside = typeof isPointInPolygon === "function" &&
+                    corners.some(point => isPointInPolygon(point, points));
+                const vertexInside = points.some(point =>
+                    point[0] >= southEdge && point[0] <= northEdge &&
+                    point[1] >= westEdge && point[1] <= eastEdge);
+                if (cornerInside || vertexInside) {
                     result.push({
                         id: tileId(lat, lon),
-                        south: lat * TILE_DEGREES,
-                        west: lon * TILE_DEGREES,
-                        north: (lat + 1) * TILE_DEGREES,
-                        east: (lon + 1) * TILE_DEGREES
+                        south: southEdge,
+                        west: westEdge,
+                        north: northEdge,
+                        east: eastEdge
                     });
                 }
             }
