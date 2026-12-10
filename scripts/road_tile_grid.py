@@ -8,14 +8,18 @@ from decimal import Decimal, ROUND_FLOOR
 import math
 
 
+def _decimal_ratio(value: float, degrees: float) -> Decimal:
+    return Decimal(str(value)) / Decimal(str(degrees))
+
+
 def _floor_ratio(value: float, degrees: float) -> int:
-    # Decimal(str(...)) avoids binary-float errors at exact grid boundaries
-    # (for example 49.1 / 0.1 becoming 490.99999999999994).
-    return int(
-        (Decimal(str(value)) / Decimal(str(degrees))).to_integral_value(
-            rounding=ROUND_FLOOR
-        )
-    )
+    return int(_decimal_ratio(value, degrees).to_integral_value(rounding=ROUND_FLOOR))
+
+
+def _last_exclusive_index(value: float, degrees: float) -> int:
+    ratio = _decimal_ratio(value, degrees)
+    floored = int(ratio.to_integral_value(rounding=ROUND_FLOOR))
+    return floored - 1 if ratio == floored else floored
 
 
 def _validate_degrees(degrees: float) -> None:
@@ -52,12 +56,8 @@ def cells_for_bbox(
     # request the next row/column.
     first_lat = _floor_ratio(south, degrees)
     first_lon = _floor_ratio(west, degrees)
-    last_lat = _floor_ratio(
-        float(Decimal(str(north)) - Decimal("1e-24")), degrees
-    )
-    last_lon = _floor_ratio(
-        float(Decimal(str(east)) - Decimal("1e-24")), degrees
-    )
+    last_lat = _last_exclusive_index(north, degrees)
+    last_lon = _last_exclusive_index(east, degrees)
 
     return [
         cell_id(lat_index, lon_index)
