@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the on-demand road coverage configuration."""
+"""Validate the local on-demand road coverage configuration."""
 from __future__ import annotations
 
 import argparse
@@ -11,10 +11,10 @@ DEFAULT_CONFIG = Path("data/roads/coverage.json")
 
 def validate(data: dict) -> list[str]:
     errors: list[str] = []
-    if data.get("schemaVersion") != 1:
-        errors.append("schemaVersion must be 1")
-    if data.get("strategy") != "on-demand-geographic-tiles":
-        errors.append("strategy must be on-demand-geographic-tiles")
+    if data.get("schemaVersion") != 2:
+        errors.append("schemaVersion must be 2")
+    if data.get("strategy") != "local-on-demand-geographic-tiles":
+        errors.append("strategy must be local-on-demand-geographic-tiles")
     if data.get("coordinateSystem") != "WGS84":
         errors.append("coordinateSystem must be WGS84")
 
@@ -36,8 +36,11 @@ def validate(data: dict) -> list[str]:
         if not isinstance(ring, int) or not 0 <= ring <= 3:
             errors.append("requestPolicy.prefetchRing must be an integer from 0 to 3")
         concurrency = policy.get("maxConcurrentDownloads")
-        if not isinstance(concurrency, int) or not 1 <= concurrency <= 4:
-            errors.append("requestPolicy.maxConcurrentDownloads must be from 1 to 4")
+        if concurrency != 1:
+            errors.append("local requestPolicy.maxConcurrentDownloads must be 1")
+        max_cells = policy.get("maxCellsPerRun")
+        if not isinstance(max_cells, int) or not 1 <= max_cells <= 500:
+            errors.append("requestPolicy.maxCellsPerRun must be from 1 to 500")
         for key in ("deduplicateInFlightRequests", "retryTemporaryErrors", "respectRetryAfter"):
             if policy.get(key) is not True:
                 errors.append(f"requestPolicy.{key} must be true")
@@ -51,14 +54,19 @@ def validate(data: dict) -> list[str]:
             errors.append("roadData.segmentLengthMeters must be between 50 and 500")
         if roads.get("source") != "OpenStreetMap":
             errors.append("roadData.source must be OpenStreetMap")
-        if roads.get("stableSegmentId") != "osm:{country_iso3}:{way_id}:{segment_index}":
+        if roads.get("stableSegmentId") != "osm:{way_id}:{segment_index}":
             errors.append("roadData.stableSegmentId is unsupported")
 
     storage = data.get("storage")
     if not isinstance(storage, dict):
         errors.append("storage must be an object")
-    elif storage.get("playerSaveDataSeparate") is not True:
-        errors.append("player save data must remain separate from road tiles")
+    else:
+        if storage.get("catalog") != "local-sqlite":
+            errors.append("storage.catalog must be local-sqlite")
+        if storage.get("rawSourceCache") != "compressed-in-sqlite":
+            errors.append("storage.rawSourceCache must be compressed-in-sqlite")
+        if storage.get("playerSaveDataSeparate") is not True:
+            errors.append("player save data must remain separate from road tiles")
     return errors
 
 
@@ -72,7 +80,7 @@ def main() -> int:
         for error in errors:
             print(f"ERROR: {error}")
         return 1
-    print("On-demand road coverage configuration is valid")
+    print("Local on-demand road coverage configuration is valid")
     return 0
 
 
