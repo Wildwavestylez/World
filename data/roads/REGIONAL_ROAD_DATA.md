@@ -1,80 +1,105 @@
-# Regional road data expansion
+# On-demand road data coverage
 
-The long-term road-data strategy is incremental and region-driven. Do not download
-entire countries as the default production workflow. Add one named region at a time,
-validate it, publish it, and keep previously published regions intact.
+## Goal
 
-## Initial expansion order
+World must not require a predefined list of cities, districts, regions, or countries.
+Road coverage grows automatically from the geographic area the player actually opens
+and explores. A player may travel continuously from Příbram through South Bohemia to
+Passau; the same mechanism works everywhere without manually defining those places.
 
-The initial South Bohemian / Šumava sequence is recorded in `regions.json`:
+## Core model: geographic tiles, not named regions
 
-1. Čkyňsko
-2. Volyňsko
-3. Area around Vlachovo Březí
-4. Vimpersko
-5. Vacovsko
-6. Česticko
+The game viewport (plus a small configurable prefetch margin) is converted into
+geographic grid-cell IDs. The grid is an internal storage and request mechanism only.
+It does not represent administrative regions and must never require a curated list
+of named areas.
 
-The order is a planning sequence, not a claim that the regions have official
-administrative boundaries.
+Initial grid size is configured in `coverage.json` (0.1° × 0.1°). This is a starting
+value to benchmark, not a permanent constraint. The grid may later be changed to a
+Web Mercator tile scheme or another cell size if performance tests justify it.
 
-## Region definitions
+## Runtime request flow
 
-Each region has a stable lowercase ID, display name, country ISO3 code, priority,
-status, and a geographic extent. Extents must be reviewed before a production
-download. A bounding box is a query envelope, not necessarily the final region
-boundary. Where a region shape matters, prefer a curated polygon and clip the
-resulting segments to that polygon.
+1. The game calculates the cells intersecting the visible map and its prefetch ring.
+2. It asks the road-data service for the status of those cell IDs in one batched request.
+3. Cells already published are returned from persistent storage/cache.
+4. Missing cells are enqueued server-side. The client never calls Overpass directly.
+5. The queue deduplicates identical in-flight cell requests, limits concurrency, and
+   respects provider rate limits and Retry-After.
+6. A worker obtains OSM road geometry for the missing cell, validates the response,
+   clips/assigns geometry consistently, splits it into approximately 200 m segments,
+   and deduplicates stable OSM segment IDs.
+7. The completed cell is written to persistent storage and then marked available in
+   the tile index. Publication is atomic: incomplete data is never exposed as ready.
+8. The game receives the ready tile and caches it locally. Revisiting the same place
+   does not trigger another source download.
 
-The first Čkyňsko extent is deliberately marked `provisional`. It is only an
-initial working envelope around Čkyně and must be confirmed/refined before the
-first production download. Future regions have no extent yet; do not infer their
-boundaries from their names.
+## Tile boundaries and road continuity
 
-## Incremental publication contract
+A road can cross multiple cells. The downloader must request a small geometry buffer
+around cell boundaries or retrieve complete OSM ways intersecting the cell, then
+assign each output segment deterministically to one canonical cell (for example by
+segment midpoint). Adjacent cells must share stable segment IDs and must not create
+duplicate repairable road segments. Routing must be able to fetch neighboring cells
+when a route crosses a cell boundary.
 
-The regional pipeline must:
+## Persistence and data separation
 
-- process exactly one requested region per run;
-- download only OSM ways intersecting that region's extent;
-- split roads into approximately 200 m geometry segments;
-- use globally stable OSM-based segment IDs, independent of region ID;
-- deduplicate by segment ID when neighboring regions overlap;
-- preserve all previously published region files and manifest entries;
-- publish a region only after download, parsing, segment validation, and manifest
-  checks all pass;
-- save partial source downloads so a retry can resume;
-- never write player repair state, money, vehicles, garages, or save-game data
-  into the static road dataset.
+- The tile index stores cell ID, status, source snapshot/update time, segment count,
+  checksum, storage key, and error/retry metadata.
+- Raw provider responses are cached server-side to support safe retries.
+- Published road geometry is stored independently from player state. Player repair
+  condition, repair timestamps, vehicles, garages, money, and saves remain in the
+  existing game save system.
+- Prefer object storage (for example R2 or equivalent) for immutable compressed tile
+  files and a small database for the tile index and download queue. Do not use the
+  Git repository or a force-replaced branch as the runtime tile store.
+- A failed download or validation leaves the cell missing/retryable and must not
+  overwrite an already published valid cell.
 
-A failed run must not change the published `road-data` branch. A successful run
-adds or safely updates only the selected region and retains all other regions.
+## Provider and reliability policy
 
-## Region lifecycle
+Overpass is a possible initial source, but it is a shared best-effort service, not a
+guaranteed production backend. The server worker must enforce low concurrency,
+request batching, backoff, caching, and provider terms. If usage grows or public
+instances continue to fail, replace the upstream source with regional extracts or
+a licensed/dedicated OSM data provider without changing the game-facing tile API.
+Never let every client independently query public Overpass instances.
 
-- `planned`: region is listed but not yet downloaded.
-- `downloading`: a workflow run is processing it; this is runtime status, not a
-  reason to expose incomplete data to the game.
-- `published`: validated geometry is available to the game.
-- `needs_update`: optional future state for a region whose OSM snapshot should
-  be refreshed.
+## Game-facing service contract (planned)
 
-The published manifest should expose region ID, name, country, extent, update
-timestamp, segment count, file list, and source/license metadata. The game should
-load only regions/tiles needed around the active play area and cache them locally.
+- `POST /api/roads/tiles/status`: accepts a bounded list of cell IDs and returns
+  each cell as `ready`, `queued`, `downloading`, or `missing`.
+- `POST /api/roads/tiles/request`: enqueues missing cells idempotently; returns
+  current statuses. It must enforce per-user/IP and global quotas.
+- `GET /api/roads/tiles/{cellId}`: serves a published compressed NDJSON tile,
+  with checksum/version metadata and cache headers.
+- Optional server-sent events or polling can notify clients when queued cells become
+  ready. The first implementation can use bounded polling.
 
-## Relationship to the existing country pipeline
+These are design contracts, not deployed endpoints. Authentication, quotas, storage
+provider, and backend runtime must be selected and tested before enabling requests
+from the live game.
 
-The existing country-wide preparation workflow remains isolated and unchanged
-while the regional path is developed. Do not run both publication workflows at
-the same time against the `road-data` branch. The regional workflow must merge
-with the existing published snapshot rather than replacing it with a partial
-regional snapshot.
+## Validation and rollout
 
-## OpenStreetMap attribution
+1. Implement grid math and unit tests independently of the game.
+2. Implement server-side tile index, queue, and atomic publication.
+3. Test one small cell in a staging environment; verify retry, duplicate request,
+   boundary continuity, and persistent reload.
+4. Add viewport detection and a local client cache behind a feature flag.
+5. Expand gradually; monitor provider errors, queue depth, tile sizes, and cost.
+6. Only then enable the feature in the live game.
 
-Retain visible attribution **© OpenStreetMap contributors** and link to
-https://www.openstreetmap.org/copyright wherever the road data is displayed.
-OpenStreetMap data is available under the Open Database License (ODbL) 1.0.
-Review the ODbL attribution and database-sharing requirements before distributing
-a substantially modified database or a public extract.
+## Existing bulk workflow
+
+The existing manual country-wide workflow remains isolated for experiments and
+fallbacks. It must not publish over the on-demand tile store or replace the runtime
+catalog. No live game code or player saves are changed by this design groundwork.
+
+## Attribution and licensing
+
+Display **© OpenStreetMap contributors** with a link to
+https://www.openstreetmap.org/copyright wherever the road data is shown. OSM data is
+available under the Open Database License (ODbL) 1.0. Review attribution and database
+sharing requirements before distributing derived databases or extracts.
