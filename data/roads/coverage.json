@@ -1,29 +1,37 @@
 {
-  "schemaVersion": 1,
-  "strategy": "on-demand-geographic-tiles",
+  "schemaVersion": 2,
+  "strategy": "local-on-demand-geographic-tiles",
   "coordinateSystem": "WGS84",
   "tileGrid": {
     "degrees": 0.1,
     "idFormat": "lat{lat_index}_lon{lon_index}",
-    "note": "Geographic grid cells are storage/query units, not named regions or administrative boundaries."
+    "note": "Geographic cells are local storage/query units only. They are not game territories or administrative boundaries."
   },
   "requestPolicy": {
     "prefetchRing": 1,
     "maxConcurrentDownloads": 1,
     "deduplicateInFlightRequests": true,
     "retryTemporaryErrors": true,
-    "respectRetryAfter": true
+    "respectRetryAfter": true,
+    "maxCellsPerRun": 100
   },
   "roadData": {
     "segmentLengthMeters": 200,
     "source": "OpenStreetMap",
-    "stableSegmentId": "osm:{country_iso3}:{way_id}:{segment_index}",
-    "geometryFormat": "WGS84 longitude,latitude"
+    "stableSegmentId": "osm:{way_id}:{segment_index}",
+    "geometryFormat": "WGS84 longitude,latitude",
+    "highwayClasses": [
+      "motorway", "motorway_link", "trunk", "trunk_link",
+      "primary", "primary_link", "secondary", "secondary_link",
+      "tertiary", "tertiary_link", "unclassified", "residential",
+      "living_street", "road"
+    ]
   },
   "storage": {
-    "catalog": "tile-index",
-    "rawSourceCache": "server-side",
-    "publishedTileState": "atomic-after-validation",
+    "catalog": "local-sqlite",
+    "databasePath": "../road-data/local-roads.sqlite",
+    "rawSourceCache": "compressed-in-sqlite",
+    "tilePublication": "transactional-after-validation",
     "playerSaveDataSeparate": true
   }
 }
