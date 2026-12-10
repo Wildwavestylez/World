@@ -8,6 +8,10 @@
 
     const TILE_DEGREES = 0.02;
     const SEGMENT_LENGTH_M = 200;
+    const REPAIR_COST_PER_200M = 25;
+    const VEHICLE_SPEED_MPS = 9;
+    const REPAIR_DURATION_MS = 5000;
+    const VEHICLE_POLL_MS = 5000;
     const SCAN_INTERVAL_MS = 12000;
     const REQUEST_GAP_MS = 10000;
     const MAX_NEW_TILES_PER_SCAN = 8;
@@ -45,6 +49,13 @@
     const segmentStates = new Map();
     let selectedSegmentId = null;
     let segmentLayerById = new Map();
+    const segmentObjects = new Map();
+    let roadGraph = new Map();
+    let vehicleMarker = null;
+    let vehicleBusy = false;
+    let vehicleTimer = null;
+    let vehiclePosition = null;
+    let vehicleStatusText = "Čeká na základnu.";
 
     const statusNode = document.createElement("div");
     statusNode.id = STATUS_ID;
@@ -289,7 +300,7 @@
         records.forEach(record => segmentStates.set(record.id, record.condition));
     }
 
-    function saveSegmentState(id, condition) {
+    async function saveSegmentState(id, condition) {
         segmentStates.set(id, condition);
         openDatabase().then(db => new Promise((resolve, reject) => {
             const tx = db.transaction("segments", "readwrite");
@@ -297,11 +308,13 @@
             tx.oncomplete = resolve;
             tx.onerror = () => reject(tx.error);
         })).catch(error => console.warn("Stav opravy se nepodařilo uložit:", error));
+        await Promise.resolve();
     }
 
     function redrawRoads() {
         roadLayer.clearLayers();
         segmentLayerById.clear();
+        segmentObjects.clear();
         if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
         const seen = new Set();
         let count = 0;
@@ -309,6 +322,7 @@
             for (const segment of splitWay(way)) {
                 if (seen.has(segment.id) || !segmentInsidePolygon(segment, polygonPoints)) continue;
                 seen.add(segment.id);
+                segmentObjects.set(segment.id, segment);
                 const condition = segmentStates.get(segment.id) || "red";
                 const colors = { red: "#e53935", orange: "#f39c12", green: "#2e9d50" };
                 const line = L.polyline(segment.coordinates.map(p => [p[1], p[0]]), {
@@ -321,43 +335,224 @@
             }
         }
         totalSegments = count;
+        rebuildRoadGraph();
         if (typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
     }
 
 
-    function selectSegment(segment, condition) {
-        selectedSegmentId = segment.id;
-        redrawRoads();
-        const status = document.getElementById("roadDataStatus");
-        const label = condition === "red" ? "🔴 Špatný stav – tankodrom" :
-            condition === "orange" ? "🟠 Provizorně opraveno" : "🟢 Dobrý stav";
-        if (status) status.textContent = "Vybrán úsek " + segment.id + " (" +
-            Math.round(segment.lengthM) + " m): " + label +
-            (condition === "red" ? ". Multicara může provést provizorní opravu." :
-            condition === "orange" ? ". Tento úsek už Multicara opravit neumí." : ". Oprava není potřeba.");
-        window.selectedRoadSegment = { id: segment.id, condition };
+    function graphNodeKey(point) {
+        return Number(point[0]).toFixed(6) + "," + Number(point[1]).toFixed(6);
     }
 
-    window.sendMaintenanceVehicle = function() {
-        if (!selectedSegmentId) {
-            alert("Nejdřív klepni na červený úsek silnice.");
+    function rebuildRoadGraph() {
+        const graph = new Map();
+        const ensure = (key, point) => {
+            if (!graph.has(key)) graph.set(key, { key, point, edges: [] });
+            return graph.get(key);
+        };
+        for (const segment of segmentObjects.values()) {
+            const coords = segment.coordinates || [];
+            for (let i = 1; i < coords.length; i++) {
+                const a = coords[i - 1], b = coords[i];
+                const ka = graphNodeKey(a), kb = graphNodeKey(b);
+                if (ka === kb) continue;
+                const na = ensure(ka, a), nb = ensure(kb, b);
+                const length = haversine(a, b);
+                na.edges.push({ to: kb, length, segmentId: segment.id });
+                nb.edges.push({ to: ka, length, segmentId: segment.id });
+            }
+        }
+        roadGraph = graph;
+    }
+
+    function nearestGraphNode(point) {
+        let best = null, bestDistance = Infinity;
+        for (const node of roadGraph.values()) {
+            const distance = haversine([point[1], point[0]], node.point);
+            if (distance < bestDistance) { bestDistance = distance; best = node; }
+        }
+        return best ? { node: best, distance: bestDistance } : null;
+    }
+
+    function shortestPath(startKey, endKey) {
+        if (!roadGraph.has(startKey) || !roadGraph.has(endKey)) return null;
+        const distances = new Map([[startKey, 0]]);
+        const previous = new Map();
+        const pending = new Set([startKey]);
+        while (pending.size) {
+            let current = null, best = Infinity;
+            for (const key of pending) {
+                const value = distances.get(key);
+                if (value < best) { best = value; current = key; }
+            }
+            if (current === null) break;
+            pending.delete(current);
+            if (current === endKey) break;
+            const node = roadGraph.get(current);
+            for (const edge of node.edges) {
+                const candidate = best + edge.length;
+                if (candidate < (distances.get(edge.to) ?? Infinity)) {
+                    distances.set(edge.to, candidate);
+                    previous.set(edge.to, current);
+                    pending.add(edge.to);
+                }
+            }
+        }
+        if (!distances.has(endKey)) return null;
+        const keys = [];
+        let cursor = endKey;
+        while (cursor) {
+            keys.push(cursor);
+            if (cursor === startKey) break;
+            cursor = previous.get(cursor);
+        }
+        if (keys[keys.length - 1] !== startKey) return null;
+        keys.reverse();
+        return { keys, distance: distances.get(endKey), coordinates: keys.map(key => roadGraph.get(key).point) };
+    }
+
+    function nearestNodeForSegment(segment) {
+        let best = null, bestDistance = Infinity;
+        for (const point of segment.coordinates) {
+            const node = roadGraph.get(graphNodeKey(point));
+            if (!node) continue;
+            const distance = haversine(point, segment.coordinates[0]);
+            if (distance < bestDistance) { best = node; bestDistance = distance; }
+        }
+        return best;
+    }
+
+    function updateVehiclePanel(status, task) {
+        const statusNode = document.getElementById("vehicleStatus");
+        const taskNode = document.getElementById("vehicleTask");
+        if (statusNode) statusNode.textContent = "🚚 Multicara: " + status;
+        if (taskNode) taskNode.textContent = task || "";
+    }
+
+    function renderVehicleMarker(point, headingPoint) {
+        if (!vehicleMarker) {
+            const icon = L.divIcon({
+                className: "maintenance-vehicle-marker",
+                html: '<div style="font-size:25px;line-height:28px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚚</div>',
+                iconSize: [30, 30], iconAnchor: [15, 15]
+            });
+            vehicleMarker = L.marker([point[1], point[0]], { icon, interactive: false, zIndexOffset: 1000 }).addTo(map);
+        } else {
+            vehicleMarker.setLatLng([point[1], point[0]]);
+        }
+        if (headingPoint) {
+            const angle = Math.atan2(headingPoint[0] - point[0], headingPoint[1] - point[1]) * 180 / Math.PI;
+            const node = vehicleMarker.getElement()?.querySelector("div");
+            if (node) node.style.transform = "rotate(" + angle + "deg)";
+        }
+    }
+
+    async function animateVehicleAlong(path) {
+        const coords = path.coordinates;
+        if (!coords || coords.length < 2) return;
+        for (let i = 1; i < coords.length; i++) {
+            const a = coords[i - 1], b = coords[i];
+            const length = haversine(a, b);
+            const duration = Math.max(180, length / VEHICLE_SPEED_MPS * 1000);
+            const started = performance.now();
+            await new Promise(resolve => {
+                function frame(now) {
+                    const t = Math.min(1, (now - started) / duration);
+                    const point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                    renderVehicleMarker(point, b);
+                    if (t < 1) requestAnimationFrame(frame);
+                    else resolve();
+                }
+                requestAnimationFrame(frame);
+            });
+        }
+    }
+
+    function findNearestRedJob(startNode) {
+        let best = null;
+        for (const segment of segmentObjects.values()) {
+            if ((segmentStates.get(segment.id) || "red") !== "red") continue;
+            const target = nearestNodeForSegment(segment);
+            if (!target) continue;
+            const path = shortestPath(startNode.key, target.key);
+            if (!path) continue;
+            if (!best || path.distance < best.path.distance) best = { segment, target, path };
+        }
+        return best;
+    }
+
+    function repairCost(segment) {
+        return Math.max(1, Math.ceil(segment.lengthM / SEGMENT_LENGTH_M * REPAIR_COST_PER_200M));
+    }
+
+    async function returnToBase() {
+        if (!baseState || !Array.isArray(baseState.coordinates)) return;
+        const nearest = nearestGraphNode(baseState.coordinates);
+        if (!nearest) {
+            updateVehiclePanel("čeká", "V okolí základny zatím není načtená žádná silnice.");
             return;
         }
-        const condition = segmentStates.get(selectedSegmentId) || "red";
-        if (condition !== "red") {
-            alert("Multicara umí opravit pouze červené úseky na oranžové.");
-            return;
+        const currentPoint = vehiclePosition || nearest.node.point;
+        const currentNode = nearestGraphNode([currentPoint[1], currentPoint[0]]);
+        if (!currentNode) return;
+        const path = shortestPath(currentNode.node.key, nearest.node.key);
+        if (path) {
+            updateVehiclePanel("vrací se do základny", "Nedostatek prostředků nebo žádná další práce.");
+            await animateVehicleAlong(path);
         }
-        if (typeof baseState === "undefined" || !baseState) {
-            alert("Nejdřív umísti základnu 🏚️.");
-            return;
+        vehiclePosition = null;
+        if (vehicleMarker) { map.removeLayer(vehicleMarker); vehicleMarker = null; }
+        updateVehiclePanel("v základně", "Čeká na další dostupnou práci a dostatek peněz.");
+    }
+
+    async function maintenanceCycle() {
+        if (vehicleBusy || !baseState || !Array.isArray(baseState.coordinates) || roadGraph.size === 0) return;
+        vehicleBusy = true;
+        try {
+            const base = nearestGraphNode(baseState.coordinates);
+            if (!base) {
+                updateVehiclePanel("v základně", "V okolí základny není silniční síť.");
+                return;
+            }
+            const origin = vehiclePosition ? nearestGraphNode([vehiclePosition[1], vehiclePosition[0]]) : base;
+            if (!origin) return;
+            const job = findNearestRedJob(origin.node);
+            if (!job) {
+                await returnToBase();
+                updateVehiclePanel("v základně", "V dostupné silniční síti není žádný červený úsek.");
+                return;
+            }
+            renderVehicleMarker(origin.node.point, job.path.coordinates[1]);
+            updateVehiclePanel("na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
+            await animateVehicleAlong(job.path);
+            vehiclePosition = [job.target.point[1], job.target.point[0]];
+            const cost = repairCost(job.segment);
+            const wallet = typeof window.getWorldWalletBalance === "function" ? window.getWorldWalletBalance() : 0;
+            if (wallet + 1e-8 < cost || typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(cost)) {
+                updateVehiclePanel("bez práce – nedostatek peněz", "Oprava stojí " + cost.toFixed(2) + " Kč. Multicara se vrací do základny.");
+                await returnToBase();
+                return;
+            }
+            updateVehiclePanel("opravuje silnici", "Provizorní oprava úseku " + Math.round(job.segment.lengthM) + " m · " + cost.toFixed(2) + " Kč.");
+            await new Promise(resolve => setTimeout(resolve, REPAIR_DURATION_MS));
+            await saveSegmentState(job.segment.id, "orange");
+            redrawRoads();
+            vehiclePosition = [job.target.point[1], job.target.point[0]];
+            updateVehiclePanel("hotovo", "Úsek byl změněn na oranžový. Hledám další práci.");
+        } catch (error) {
+            console.warn("Automatická údržba selhala:", error);
+            updateVehiclePanel("čeká", "Navigační chyba: " + (error.message || "neznámá chyba"));
+            await returnToBase();
+        } finally {
+            vehicleBusy = false;
         }
-        saveSegmentState(selectedSegmentId, "orange");
-        selectedSegmentId = null;
-        redrawRoads();
-        const status = document.getElementById("roadDataStatus");
-        if (status) status.textContent = "🟠 Úsek byl provizorně opraven. Multicara může pokračovat k dalšímu červenému úseku.";
-    };
+    }
+
+    function startMaintenanceAutomation() {
+        if (vehicleTimer) clearInterval(vehicleTimer);
+        vehicleTimer = setInterval(maintenanceCycle, VEHICLE_POLL_MS);
+        maintenanceCycle();
+    }
 
     function updateStatus(message, warning) {
         statusNode.style.color = warning ? "#9a4d16" : "#365b36";
@@ -390,7 +585,8 @@
                     }
                     totalWays = allWays.size;
                     redrawRoads();
-                    updateStatus("Silnice: " + totalWays.toLocaleString("cs-CZ") +
+                    if (!vehicleBusy && baseState) maintenanceCycle();
+                    updateStatus("Silnice: " + totalWays.toLocaleString("cs-CZ")
                         " unikátních silnic, " + totalSegments.toLocaleString("cs-CZ") +
                         " úseků. Uloženo v telefonu: " + cachedTiles.size + " oblastí.", false);
                 } catch (error) {
