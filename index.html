@@ -71,7 +71,20 @@
 <button id="sendMaintenance" onclick="sendMaintenanceVehicle()">Vyslat údržbu</button>
 <button onclick="clearLocalStorage()">Vymazat LocalStorage</button>
     </div>  
-    <div id="info">| Rozloha: <span id="area">0</span> km² | Počet obyvatel: <span id="population">—</span><div id="populationStatus" style="margin-top:6px;font-size:13px;color:#8a3b12">Populace: připravuji načtení…</div><div style="margin-top:4px;font-size:11px;color:#777">World build: pop-growth-wave-2</div></div>
+    <div id="info">
+        | Rozloha: <span id="area">0</span> km² | Počet obyvatel: <span id="population">—</span>
+        <div id="populationStatus" style="margin-top:6px;font-size:13px;color:#8a3b12">Populace: připravuji načtení…</div>
+        <section id="economyPanel" aria-label="Herní ekonomika" style="margin-top:10px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+            <div style="font-weight:700;font-size:15px;margin-bottom:6px">💰 Pokladna</div>
+            <div style="font-size:22px;font-weight:700;color:#176b3a"><span id="walletBalance">0,00 Kč</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:6px;font-size:13px;color:#46515c">
+                <span>Daňová sazba: <strong id="taxRate">0,05 Kč</strong> / obyv. / min</span>
+                <span>Příjem: <strong id="taxIncomeRate">čekám na populaci</strong></span>
+            </div>
+            <div id="economyStatus" style="margin-top:6px;font-size:12px;color:#66717d">Daňový příjem se spustí po načtení počtu obyvatel.</div>
+        </section>
+        <div style="margin-top:4px;font-size:11px;color:#777">World build: economy-wallet-1</div>
+    </div>
     <div id="startLocationPanel" role="dialog" aria-modal="true" aria-labelledby="startLocationTitle">
         <div id="startLocationCard">
             <h2 id="startLocationTitle" style="margin:0 0 8px">🌍 Kde začne tvoje expanze?</h2>
@@ -814,7 +827,84 @@ function expandPolygon() {
 // Přepočítá celkovou populaci uvnitř polygonu z populačních buněk.
  // Hodnoty jsou počty osob na buňku, ne hustota. Každá původní buňka se
  // v jednom výpočtu započítá nejvýše jednou, i když se dlaždice překrývají.
- async function refreshPopulationEstimate(force = false) {
+ // Základní pokladna – sazba je pracovní a později ji půjde vybalancovat.
+const TAX_RATE_PER_RESIDENT_PER_MINUTE = 0.05;
+const WALLET_STORAGE_KEY = "worldEconomyState";
+let walletBalance = 0;
+let lastTaxTickAt = Date.now();
+
+function loadWallet() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(WALLET_STORAGE_KEY) || "null");
+        if (saved && Number.isFinite(saved.balance) && saved.balance >= 0) walletBalance = saved.balance;
+    } catch (error) {
+        console.warn("Pokladnu se nepodařilo načíst:", error);
+    }
+    // Čas se neobnovuje: zavřená hra zatím nevydělává.
+    lastTaxTickAt = Date.now();
+    renderWallet();
+}
+
+function saveWallet() {
+    try {
+        localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify({ balance: walletBalance, version: 1 }));
+    } catch (error) {
+        console.warn("Pokladnu se nepodařilo uložit:", error);
+    }
+}
+
+function readCurrentPopulation() {
+    const node = document.getElementById("population");
+    if (!node) return null;
+    const digits = node.textContent.replace(/[^0-9]/g, "");
+    if (!digits) return null;
+    const value = Number(digits);
+    return Number.isSafeInteger(value) ? value : null;
+}
+
+function formatMoney(value) {
+    return value.toLocaleString("cs-CZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " Kč";
+}
+
+function renderWallet() {
+    const balanceNode = document.getElementById("walletBalance");
+    const rateNode = document.getElementById("taxIncomeRate");
+    const statusNode = document.getElementById("economyStatus");
+    if (balanceNode) balanceNode.textContent = formatMoney(walletBalance);
+    const population = readCurrentPopulation();
+    if (rateNode) {
+        rateNode.textContent = population === null
+            ? "čekám na populaci"
+            : formatMoney(population * TAX_RATE_PER_RESIDENT_PER_MINUTE) + " / min";
+    }
+    if (statusNode) {
+        statusNode.textContent = population === null
+            ? "Daňový příjem se spustí po načtení platného počtu obyvatel."
+            : "Příjem běží podle skutečného času, dokud je hra otevřená. Offline příjem zatím není zapnutý.";
+    }
+}
+
+function tickTaxIncome() {
+    const now = Date.now();
+    const elapsedSeconds = Math.max(0, (now - lastTaxTickAt) / 1000);
+    lastTaxTickAt = now;
+    if (awaitingStartingLocation) return;
+    const population = readCurrentPopulation();
+    if (population === null) {
+        renderWallet();
+        return;
+    }
+    const earned = population * TAX_RATE_PER_RESIDENT_PER_MINUTE * (elapsedSeconds / 60);
+    if (Number.isFinite(earned) && earned > 0) {
+        walletBalance += earned;
+        saveWallet();
+    }
+    renderWallet();
+}
+
+loadWallet();
+
+async function refreshPopulationEstimate(force = false) {
      if (awaitingStartingLocation) return;
      const now = Date.now();
      if (!populationApiAvailable || populationRequestInFlight) return;
@@ -959,6 +1049,9 @@ function unlockBlockedPoints() {
         // Populační data se obnovují nezávisle na expanzi polygonu.
         if (!awaitingStartingLocation) setTimeout(() => refreshPopulationEstimate(true), 3000);
         setInterval(() => refreshPopulationEstimate(false), POPULATION_REFRESH_MS);
+        // Daňový příjem se počítá podle skutečně uplynulého času.
+        setInterval(tickTaxIncome, 1000);
+        renderWallet();
 
         // První kontrolní parametr tempa hry: jeden expanzní tah každé 2 sekundy.
         // Oddělená konstanta umožní pozdější ladění bez hledání hodnoty v herní smyčce.
