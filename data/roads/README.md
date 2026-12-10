@@ -13,10 +13,11 @@ changing the downloader or segmenter.
   outside the repository. Completed tiles are skipped on subsequent runs, so
   interrupted downloads can be resumed.
 - Country boundaries are selected by their OSM `ISO3166-1` tag and admin level 2.
-- Only drivable road classes are included: motorway, trunk, primary, secondary,
-  tertiary, unclassified, residential, and living_street. Paths, tracks, cycleways,
-  footways, bridleways, and service roads are omitted, matching the intent of the
-  earlier maintenance prototype.
+- Included road classes are motorway and motorway_link, trunk and trunk_link,
+  primary and primary_link, secondary and secondary_link, tertiary and
+  tertiary_link, unclassified, residential, living_street, and road. Paths,
+  tracks, cycleways, footways, bridleways, and service roads are omitted, keeping
+  the layer focused on the drivable network.
 - The preparation step deduplicates OSM ways with SQLite, splits each way into
   approximately 200 m segments, and assigns each segment to the tile containing
   its midpoint.
@@ -64,6 +65,8 @@ concurrency or remove the delay to force faster bulk downloads.
 `.github/workflows/prepare-road-data.yml` is manual-only. It downloads and
 prepares the selected countries, then publishes the manifest and compressed tiles
 to the `road-data` branch. The workflow does not modify `main` or the game.
+GitHub Actions caches the raw Overpass tiles between successful runs, allowing
+later runs to reuse previously downloaded tiles instead of querying them again.
 
 The `road-data` branch is intended as a static data origin. A future game loader
 can fetch its manifest and only the geographic tiles intersecting the visible map
