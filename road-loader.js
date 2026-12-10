@@ -12,7 +12,7 @@
     const REQUEST_GAP_MS = 10000;
     const MAX_NEW_TILES_PER_SCAN = 8;
     const DB_NAME = "world-road-cache";
-    const DB_VERSION = 1;
+    const DB_VERSION = 2;
     const STATUS_ID = "roadDataStatus";
     const HIGHWAY_CLASSES = new Set([
         "motorway", "motorway_link", "trunk", "trunk_link",
@@ -42,6 +42,9 @@
     let lastRequestAt = 0;
     let totalWays = 0;
     let totalSegments = 0;
+    const segmentStates = new Map();
+    let selectedSegmentId = null;
+    let segmentLayerById = new Map();
 
     const statusNode = document.createElement("div");
     statusNode.id = STATUS_ID;
@@ -69,6 +72,9 @@
                 }
                 if (!db.objectStoreNames.contains("ways")) {
                     db.createObjectStore("ways", { keyPath: "id" });
+                }
+                if (!db.objectStoreNames.contains("segments")) {
+                    db.createObjectStore("segments", { keyPath: "id" });
                 }
             };
             request.onsuccess = () => resolve(request.result);
@@ -278,8 +284,24 @@
         return typeof isPointInPolygon === "function" && isPointInPolygon([mid[1], mid[0]], points);
     }
 
+    async function loadSegmentStates() {
+        const records = await readAll("segments");
+        records.forEach(record => segmentStates.set(record.id, record.condition));
+    }
+
+    function saveSegmentState(id, condition) {
+        segmentStates.set(id, condition);
+        openDatabase().then(db => new Promise((resolve, reject) => {
+            const tx = db.transaction("segments", "readwrite");
+            tx.objectStore("segments").put({ id, condition, updatedAt: Date.now() });
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+        })).catch(error => console.warn("Stav opravy se nepodařilo uložit:", error));
+    }
+
     function redrawRoads() {
         roadLayer.clearLayers();
+        segmentLayerById.clear();
         if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
         const seen = new Set();
         let count = 0;
@@ -287,16 +309,55 @@
             for (const segment of splitWay(way)) {
                 if (seen.has(segment.id) || !segmentInsidePolygon(segment, polygonPoints)) continue;
                 seen.add(segment.id);
-                L.polyline(segment.coordinates.map(p => [p[1], p[0]]), {
-                    color: "#657786", weight: 2, opacity: 0.82,
-                    lineCap: "round", lineJoin: "round", interactive: false
+                const condition = segmentStates.get(segment.id) || "red";
+                const colors = { red: "#e53935", orange: "#f39c12", green: "#2e9d50" };
+                const line = L.polyline(segment.coordinates.map(p => [p[1], p[0]]), {
+                    color: colors[condition] || colors.red, weight: selectedSegmentId === segment.id ? 6 : 4,
+                    opacity: 0.92, lineCap: "round", lineJoin: "round", interactive: true
                 }).addTo(roadLayer);
+                line.on("click", () => selectSegment(segment, condition));
+                segmentLayerById.set(segment.id, line);
                 count++;
             }
         }
         totalSegments = count;
         if (typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
     }
+
+
+    function selectSegment(segment, condition) {
+        selectedSegmentId = segment.id;
+        redrawRoads();
+        const status = document.getElementById("roadDataStatus");
+        const label = condition === "red" ? "🔴 Špatný stav – tankodrom" :
+            condition === "orange" ? "🟠 Provizorně opraveno" : "🟢 Dobrý stav";
+        if (status) status.textContent = "Vybrán úsek " + segment.id + " (" +
+            Math.round(segment.lengthM) + " m): " + label +
+            (condition === "red" ? ". Multicara může provést provizorní opravu." :
+            condition === "orange" ? ". Tento úsek už Multicara opravit neumí." : ". Oprava není potřeba.");
+        window.selectedRoadSegment = { id: segment.id, condition };
+    }
+
+    window.sendMaintenanceVehicle = function() {
+        if (!selectedSegmentId) {
+            alert("Nejdřív klepni na červený úsek silnice.");
+            return;
+        }
+        const condition = segmentStates.get(selectedSegmentId) || "red";
+        if (condition !== "red") {
+            alert("Multicara umí opravit pouze červené úseky na oranžové.");
+            return;
+        }
+        if (typeof baseState === "undefined" || !baseState) {
+            alert("Nejdřív umísti základnu 🏚️.");
+            return;
+        }
+        saveSegmentState(selectedSegmentId, "orange");
+        selectedSegmentId = null;
+        redrawRoads();
+        const status = document.getElementById("roadDataStatus");
+        if (status) status.textContent = "🟠 Úsek byl provizorně opraven. Multicara může pokračovat k dalšímu červenému úseku.";
+    };
 
     function updateStatus(message, warning) {
         statusNode.style.color = warning ? "#9a4d16" : "#365b36";
@@ -387,6 +448,7 @@
     async function init() {
         try {
             const [tiles, ways] = await Promise.all([readAll("tiles"), readAll("ways")]);
+            await loadSegmentStates();
             tiles.forEach(tile => cachedTiles.add(tile.id));
             ways.forEach(way => allWays.set(String(way.id), way));
             totalWays = allWays.size;
