@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - regional-road-data-foundation
   pull_request:
     paths:
       - "scripts/**"
