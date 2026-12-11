@@ -87,6 +87,13 @@
             <div id="vehicleStatus" style="margin-top:4px;font-size:13px">Multicara čeká na základnu.</div>
             <div id="vehicleTask" style="font-size:12px;color:#66717d">Automatická údržba se spustí po načtení silnic.</div>
         </section>
+        <section id="garagePanel" style="margin-top:8px;padding:10px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+            <div style="font-weight:700">🏚️ Garáž / malý hangárek</div>
+            <div id="garageLevelText" style="margin-top:5px;font-size:13px">Čeká na umístění základny.</div>
+            <div id="garageSlots" style="margin-top:5px;font-size:13px;color:#46515c"></div>
+            <button id="garageUpgradeButton" type="button" onclick="buyGarageUpgrade()" style="display:none;margin-top:8px;padding:8px 10px;border:0;border-radius:7px;background:#365b36;color:white;font-weight:700">Rozšířit garáž – 4 000 Kč</button>
+            <div id="garageStatus" style="margin-top:5px;font-size:12px;color:#66717d">Druhé místo bude připraveno pro budoucí LIAZ.</div>
+        </section>
         <div style="margin-top:4px;font-size:11px;color:#777">World build: autonomous-maintenance-1</div>
     </div>
     <div id="startLocationPanel" role="dialog" aria-modal="true" aria-labelledby="startLocationTitle">
@@ -113,6 +120,10 @@
 let awaitingStartingLocation = !savedPolygon;
 let baseState = null;
 try { baseState = JSON.parse(localStorage.getItem("worldBaseState") || "null"); } catch (_) {}
+if (baseState && typeof baseState === "object") {
+    baseState.garageLevel = baseState.garageLevel >= 2 ? 2 : 1;
+    baseState.garageCapacity = baseState.garageLevel >= 2 ? 2 : 1;
+}
 let awaitingBasePlacement = !baseState;
 let baseMarker = null;
 let basePlacementMode = false;
@@ -546,10 +557,63 @@ function renderBaseMarker() {
         html: '<div style="font-size:30px;line-height:34px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🏚️</div>',
         iconSize: [36, 36], iconAnchor: [18, 30]
     });
-    baseMarker = L.marker(baseState.coordinates, { icon, title: "Startovní základna", draggable: false }).addTo(map);
-    baseMarker.bindPopup("🏚️ Startovní základna<br>🚚 Jedna stará Multicara – připravena k údržbě");
+    const garageIcon = baseState.garageLevel >= 2 ? "🏚️🛠️" : "🏚️";
+    const upgradedHtml = baseState.garageLevel >= 2
+        ? '<div style="font-size:27px;line-height:32px;text-shadow:0 1px 3px #fff">🏚️🛠️</div>'
+        : '<div style="font-size:30px;line-height:34px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🏚️</div>';
+    const upgradedIcon = L.divIcon({ className: "base-marker", html: upgradedHtml, iconSize: [42, 36], iconAnchor: [21, 30] });
+    baseMarker = L.marker(baseState.coordinates, { icon: upgradedIcon, title: baseState.garageLevel >= 2 ? "Rozšířený malý hangárek" : "Startovní základna", draggable: false }).addTo(map);
+    baseMarker.bindPopup((baseState.garageLevel >= 2 ? "🏚️🛠️ Malý hangárek – 2 parkovací místa" : "🏚️ Startovní základna – 1 parkovací místo") + "<br>🚚 Stará Multicara – připravena k údržbě");
     const button = document.getElementById("placeBaseButton");
     if (button) button.textContent = "Základna 🏚️ umístěna";
+    renderGaragePanel();
+}
+function renderGaragePanel() {
+    const levelNode = document.getElementById("garageLevelText");
+    const slotsNode = document.getElementById("garageSlots");
+    const button = document.getElementById("garageUpgradeButton");
+    const statusNode = document.getElementById("garageStatus");
+    if (!baseState) {
+        if (levelNode) levelNode.textContent = "Nejdřív umísti základnu.";
+        if (slotsNode) slotsNode.textContent = "";
+        if (button) button.style.display = "none";
+        if (statusNode) statusNode.textContent = "Garáž půjde rozšířit až po umístění základny.";
+        return;
+    }
+    const upgraded = baseState.garageLevel >= 2;
+    if (levelNode) levelNode.textContent = upgraded ? "Úroveň II – opravený a mírně rozšířený plechový hangárek." : "Úroveň I – starý, částečně zřícený plechový přístřešek.";
+    if (slotsNode) slotsNode.textContent = upgraded
+        ? "🚚 Místo 1: Multicara obsazeno\n🅿️ Místo 2: volné – čeká na LIAZ"
+        : "🚚 Místo 1: Multicara obsazeno";
+    if (button) {
+        button.style.display = upgraded ? "none" : "inline-block";
+        button.disabled = false;
+        button.textContent = "Rozšířit garáž – 4 000 Kč";
+    }
+    if (statusNode) statusNode.textContent = upgraded
+        ? "Druhé parkovací místo je odemčeno. Nový stroj zatím nepřibývá."
+        : "Rozšíření odemkne druhé parkovací místo. Nový stroj není součástí nákupu.";
+}
+function buyGarageUpgrade() {
+    if (!baseState) {
+        alert("Nejdřív umísti základnu.");
+        return;
+    }
+    if (baseState.garageLevel >= 2) {
+        renderGaragePanel();
+        return;
+    }
+    if (typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(4000)) {
+        alert("V pokladně nemáš dostatek peněz. Rozšíření stojí 4 000 Kč.");
+        return;
+    }
+    baseState.garageLevel = 2;
+    baseState.garageCapacity = 2;
+    localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    renderBaseMarker();
+    renderGaragePanel();
+    const placementStatus = document.getElementById("roadPlacementStatus");
+    if (placementStatus) placementStatus.textContent = "Základna má rozšířený hangárek se dvěma parkovacími místy. Druhé čeká na budoucí LIAZ.";
 }
 function beginBasePlacement() {
     if (!awaitingBasePlacement && baseState) {
@@ -570,7 +634,7 @@ map.on("click", function(event) {
         alert("Základna musí být umístěna uvnitř tvého polygonu.");
         return;
     }
-    baseState = { coordinates: point, createdAt: Date.now(), vehicle: "multicar", vehicleCount: 1 };
+    baseState = { coordinates: point, createdAt: Date.now(), vehicle: "multicar", vehicleCount: 1, garageLevel: 1, garageCapacity: 1 };
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     awaitingBasePlacement = false;
     basePlacementMode = false;
@@ -991,6 +1055,7 @@ function tickTaxIncome() {
 }
 
 loadWallet();
+renderGaragePanel();
 
 async function refreshPopulationEstimate(force = false) {
      if (awaitingStartingLocation) return;
