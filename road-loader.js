@@ -655,7 +655,8 @@
             }
             const origin = vehiclePosition ? nearestGraphNode(vehiclePosition) : base;
             if (!origin) return;
-            const job = findNearestRedJob(origin.node);
+            const preferredBearing = preferredFleetBearing("vehicle-multicar-1", true);
+            const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
             if (!job) {
                 await returnToBase();
                 updateVehiclePanel("v základně", "V dostupné silniční síti není žádný volný červený úsek.");
