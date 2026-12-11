@@ -133,6 +133,36 @@ if (baseState && typeof baseState === "object") {
     baseState.liazOwned = !!baseState.liazOwned;
     baseState.liazDeployed = !!baseState.liazDeployed && baseState.liazOwned;
 }
+// Přechodová vrstva pro budoucí vícegarážový vozový park.
+let worldFleetState = null;
+try { worldFleetState = JSON.parse(localStorage.getItem("worldFleetState") || "null"); } catch (_) {}
+function syncWorldFleetState() {
+    if (!baseState) return;
+    if (!worldFleetState || typeof worldFleetState !== "object") worldFleetState = { version: 1, garages: [], vehicles: [] };
+    if (!Array.isArray(worldFleetState.garages)) worldFleetState.garages = [];
+    if (!Array.isArray(worldFleetState.vehicles)) worldFleetState.vehicles = [];
+    const garageId = String(baseState.garageId || "garage-start");
+    baseState.garageId = garageId;
+    let garage = worldFleetState.garages.find(item => item.id === garageId);
+    if (!garage) {
+        garage = { id: garageId, name: "Startovní garáž", type: "starter", coordinates: baseState.coordinates, level: baseState.garageLevel || 1, capacity: baseState.garageCapacity || 1, createdAt: baseState.createdAt || Date.now() };
+        worldFleetState.garages.push(garage);
+    }
+    garage.coordinates = baseState.coordinates;
+    garage.level = baseState.garageLevel || 1;
+    garage.capacity = baseState.garageCapacity || 1;
+    if (!worldFleetState.vehicles.some(item => item.id === "vehicle-multicar-1")) {
+        worldFleetState.vehicles.push({ id: "vehicle-multicar-1", type: "multicar", name: "Multicara", garageId, status: "deployed", legacyAutomation: true, createdAt: baseState.createdAt || Date.now() });
+    }
+    if (baseState.liazOwned && !worldFleetState.vehicles.some(item => item.id === "vehicle-liaz-1")) {
+        worldFleetState.vehicles.push({ id: "vehicle-liaz-1", type: "liaz", name: "LIAZ", garageId, status: baseState.liazDeployed ? "deployed" : "parked", legacyAutomation: true, createdAt: Date.now() });
+    }
+    const liaz = worldFleetState.vehicles.find(item => item.id === "vehicle-liaz-1");
+    if (liaz) liaz.status = baseState.liazDeployed ? "deployed" : "parked";
+    localStorage.setItem("worldFleetState", JSON.stringify(worldFleetState));
+}
+if (baseState) syncWorldFleetState();
+
 let awaitingBasePlacement = !baseState;
 let baseMarker = null;
 let basePlacementMode = false;
@@ -651,6 +681,7 @@ function buyLiaz() {
     baseState.liazOwned = true;
     baseState.liazDeployed = false;
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    syncWorldFleetState();
     renderGaragePanel();
 }
 function deployLiaz() {
@@ -660,6 +691,7 @@ function deployLiaz() {
     }
     baseState.liazDeployed = true;
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    syncWorldFleetState();
     renderGaragePanel();
     const status = document.getElementById("roadPlacementStatus");
     if (status) status.textContent = "🚛 LIAZ vyjela do terénu. Bude automaticky vyhledávat červené silniční úseky.";
@@ -680,6 +712,7 @@ function buyGarageUpgrade() {
     baseState.garageLevel = 2;
     baseState.garageCapacity = 2;
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    syncWorldFleetState();
     renderBaseMarker();
     renderGaragePanel();
     const placementStatus = document.getElementById("roadPlacementStatus");
@@ -704,8 +737,9 @@ map.on("click", function(event) {
         alert("Základna musí být umístěna uvnitř tvého polygonu.");
         return;
     }
-    baseState = { coordinates: point, createdAt: Date.now(), vehicle: "multicar", vehicleCount: 1, garageLevel: 1, garageCapacity: 1 };
+    baseState = { id: "garage-start", garageId: "garage-start", coordinates: point, createdAt: Date.now(), vehicle: "multicar", vehicleCount: 1, garageLevel: 1, garageCapacity: 1 };
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    syncWorldFleetState();
     awaitingBasePlacement = false;
     basePlacementMode = false;
     renderBaseMarker();
