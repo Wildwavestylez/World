@@ -22,6 +22,15 @@
             font-family: Arial, sans-serif;
             font-size: 16px;
         }
+        #garageDialog{position:fixed;inset:0;z-index:2100;display:none;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;background:rgba(10,18,28,.68);font-family:Arial,sans-serif}
+        #garageDialog.open{display:flex}
+        #garageDialogCard{width:min(560px,100%);max-height:88dvh;overflow:auto;box-sizing:border-box;background:#fff;border-radius:16px;padding:18px;box-shadow:0 16px 48px rgba(0,0,0,.35)}
+        #garageDialogHeader{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+        #garageDialogClose{border:0;border-radius:9px;padding:9px 13px;background:#e8edf2;font-size:18px}
+        #garageDialog button:not(#garageDialogClose){min-height:42px}
+        #garageDialog .garage-section{padding:12px;margin:10px 0;border:1px solid #d8dee5;border-radius:11px;background:#f8fafc}
+        #garageDialog .garage-actions{display:flex;flex-wrap:wrap;gap:8px}
+        #garageDialog .garage-actions button{flex:1 1 190px}
         #startLocationPanel {
             position: fixed; inset: 0; z-index: 2000;
             display: none; align-items: center; justify-content: center;
@@ -82,23 +91,17 @@
             <div id="economyStatus" style="margin-top:6px;font-size:12px;color:#66717d">Daňový příjem se spustí po načtení počtu obyvatel.</div>
         </section>
         <div id="roadPlacementStatus" style="margin-top:8px;font-size:13px;color:#365b36">Po výběru startovní obce umísti základnu 🏚️ kamkoliv uvnitř polygonu.</div>
-        <section id="fleetPanel" style="margin-top:8px;padding:10px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
-            <div style="font-weight:700">🚚 Vozový park</div>
-            <div id="vehicleStatus" style="margin-top:4px;font-size:13px">Multicara čeká na základnu.</div>
-            <div id="vehicleTask" style="font-size:12px;color:#66717d">Automatická údržba se spustí po načtení silnic.</div>
-        </section>
-        <section id="garagePanel" style="margin-top:8px;padding:10px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
-            <div style="font-weight:700">🏚️ Garáž / malý hangárek</div>
-            <div id="garageLevelText" style="margin-top:5px;font-size:13px">Čeká na umístění základny.</div>
-            <div id="garageSlots" style="margin-top:5px;font-size:13px;color:#46515c"></div>
-            <button id="garageUpgradeButton" type="button" onclick="buyGarageUpgrade()" style="display:none;margin-top:8px;padding:8px 10px;border:0;border-radius:7px;background:#365b36;color:white;font-weight:700">Rozšířit garáž – 4 000 Kč</button>
-            <div id="garageStatus" style="margin-top:5px;font-size:12px;color:#66717d">Druhé místo bude připraveno pro budoucí LIAZ.</div>
-            <button id="buyLiazButton" type="button" onclick="buyLiaz()" style="display:none;margin-top:8px;padding:8px 10px;border:0;border-radius:7px;background:#365b36;color:white;font-weight:700">Koupit LIAZ – 10 000 Kč</button>
-            <button id="deployLiazButton" type="button" onclick="deployLiaz()" style="display:none;margin-top:8px;padding:8px 10px;border:0;border-radius:7px;background:#245b8f;color:white;font-weight:700">Nasadit LIAZ do terénu</button>
-            <div id="liazStatus" style="margin-top:6px;font-size:12px;color:#46515c"></div>
-            <div id="liazTask" style="font-size:12px;color:#66717d"></div>
-        </section>
+        <div style="margin-top:8px;font-size:12px;color:#66717d">🏚️ Klikni na svou garáž na mapě a otevři její správu.</div>
         <div style="margin-top:4px;font-size:11px;color:#777">World build: autonomous-maintenance-1</div>
+    </div>
+    <div id="garageDialog" role="dialog" aria-modal="true" aria-labelledby="garageDialogTitle" onclick="if(event.target===this)closeGarageDialog()">
+        <div id="garageDialogCard">
+            <div id="garageDialogHeader"><div><div style="font-size:12px;color:#66717d">SPRÁVA ZÁKLADNY</div><h2 id="garageDialogTitle" style="margin:3px 0 0">🏚️ Garáž</h2></div><button id="garageDialogClose" type="button" onclick="closeGarageDialog()" aria-label="Zavřít">✕</button></div>
+            <section class="garage-section"><div id="garageLevelText" style="font-weight:700">Čeká na umístění základny.</div><div id="garageSlots" style="margin-top:8px;font-size:14px;white-space:pre-line;color:#46515c"></div><div id="garageStatus" style="margin-top:8px;font-size:12px;color:#66717d"></div></section>
+            <section class="garage-section"><div style="font-weight:700;margin-bottom:7px">🚚 Vozový park</div><div id="vehicleStatus" style="font-size:13px">Multicara čeká na základnu.</div><div id="vehicleTask" style="font-size:12px;color:#66717d;margin-top:4px">Automatická údržba se spustí po načtení silnic.</div><div id="liazStatus" style="margin-top:8px;font-size:13px;color:#46515c"></div><div id="liazTask" style="font-size:12px;color:#66717d"></div></section>
+            <div class="garage-actions"><button id="garageUpgradeButton" type="button" onclick="buyGarageUpgrade()" style="display:none;padding:10px;border:0;border-radius:8px;background:#365b36;color:white;font-weight:700">Rozšířit garáž – 4 000 Kč</button><button id="buyLiazButton" type="button" onclick="buyLiaz()" style="display:none;padding:10px;border:0;border-radius:8px;background:#365b36;color:white;font-weight:700">Koupit LIAZ – 10 000 Kč</button><button id="deployLiazButton" type="button" onclick="deployLiaz()" style="display:none;padding:10px;border:0;border-radius:8px;background:#245b8f;color:white;font-weight:700">Nasadit LIAZ do terénu</button></div>
+            <div style="margin-top:12px;font-size:11px;color:#7a8490">Další typy garáží a více kusů vozidel budou navázány na společný vozový park.</div>
+        </div>
     </div>
     <div id="startLocationPanel" role="dialog" aria-modal="true" aria-labelledby="startLocationTitle">
         <div id="startLocationCard">
@@ -569,11 +572,23 @@ function renderBaseMarker() {
         : '<div style="font-size:30px;line-height:34px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🏚️</div>';
     const upgradedIcon = L.divIcon({ className: "base-marker", html: upgradedHtml, iconSize: [42, 36], iconAnchor: [21, 30] });
     baseMarker = L.marker(baseState.coordinates, { icon: upgradedIcon, title: baseState.garageLevel >= 2 ? "Rozšířený malý hangárek" : "Startovní základna", draggable: false }).addTo(map);
-    baseMarker.bindPopup((baseState.garageLevel >= 2 ? "🏚️🛠️ Malý hangárek – 2 parkovací místa" : "🏚️ Startovní základna – 1 parkovací místo") + "<br>🚚 Stará Multicara – připravena k údržbě");
+    baseMarker.bindTooltip(baseState.garageLevel >= 2 ? "Malý hangárek" : "Startovní garáž");
+    baseMarker.on("click", openGarageDialog);
     const button = document.getElementById("placeBaseButton");
     if (button) button.textContent = "Základna 🏚️ umístěna";
     renderGaragePanel();
 }
+function openGarageDialog() {
+    renderGaragePanel();
+    const dialog = document.getElementById("garageDialog");
+    if (dialog) dialog.classList.add("open");
+}
+function closeGarageDialog() {
+    const dialog = document.getElementById("garageDialog");
+    if (dialog) dialog.classList.remove("open");
+}
+document.addEventListener("keydown", event => { if (event.key === "Escape") closeGarageDialog(); });
+
 function renderGaragePanel() {
     const levelNode = document.getElementById("garageLevelText");
     const slotsNode = document.getElementById("garageSlots");
