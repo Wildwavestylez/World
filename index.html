@@ -133,6 +133,7 @@ if (baseState && typeof baseState === "object") {
     baseState.liazOwned = !!baseState.liazOwned || (Array.isArray(baseState.liazVehicles) && baseState.liazVehicles.length > 0);
     baseState.liazDeployed = !!baseState.liazDeployed && baseState.liazOwned;
     if (!Array.isArray(baseState.liazVehicles)) baseState.liazVehicles = baseState.liazOwned ? [{ id: "vehicle-liaz-1", deployed: baseState.liazDeployed }] : [];
+    baseState.liazVehicles = baseState.liazVehicles.filter(v => v && typeof v.id === "string").map(v => ({ id: v.id, deployed: !!v.deployed }));
 }
 // Přechodová vrstva pro budoucí vícegarážový vozový park.
 let worldFleetState = null;
