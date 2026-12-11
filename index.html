@@ -583,7 +583,7 @@ function renderGaragePanel() {
     const upgraded = baseState.garageLevel >= 2;
     if (levelNode) levelNode.textContent = upgraded ? "Úroveň II – opravený a mírně rozšířený plechový hangárek." : "Úroveň I – starý, částečně zřícený plechový přístřešek.";
     if (slotsNode) slotsNode.textContent = upgraded
-        ? "🚚 Místo 1: Multicara obsazeno\n🅿️ Místo 2: volné – čeká na LIAZ"
+        ? "🚚 Místo 1: Multicara obsazeno\n🚛 Místo 2: volné – čeká na LIAZ"
         : "🚚 Místo 1: Multicara obsazeno";
     if (button) {
         button.style.display = upgraded ? "none" : "inline-block";
