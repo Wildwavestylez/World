@@ -10,7 +10,7 @@
     const SEGMENT_LENGTH_M = 200;
     const REPAIR_COST_PER_200M = 25;
     const VEHICLE_SPEED_MPS = 9;
-    const REPAIR_DURATION_MS = 5000;
+    const REPAIR_DURATION_MS = 15000; // Multicara: 15 sekund na 200m úsek.
     const VEHICLE_POLL_MS = 5000;
     const SCAN_INTERVAL_MS = 12000;
     const REQUEST_GAP_MS = 10000;
