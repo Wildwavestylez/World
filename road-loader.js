@@ -549,6 +549,7 @@
     async function maintenanceCycle() {
         if (vehicleBusy || !baseState || !Array.isArray(baseState.coordinates) || roadGraph.size === 0) return;
         vehicleBusy = true;
+        let claimedId = null;
         try {
             const base = nearestGraphNode(baseState.coordinates);
             if (!base) {
@@ -565,6 +566,7 @@
             }
             if (claimedSegments.has(job.segment.id)) return;
             claimedSegments.add(job.segment.id);
+            claimedId = job.segment.id;
             renderVehicleMarker(origin.node.point, job.path.coordinates[1]);
             updateVehiclePanel("na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
             await animateVehicleAlong(job.path);
@@ -587,11 +589,7 @@
             updateVehiclePanel("čeká", "Navigační chyba: " + (error.message || "neznámá chyba"));
             await returnToBase();
         } finally {
-            // Uvolníme případný úsek, který Multicara právě zpracovávala.
-            for (const id of [...claimedSegments]) {
-                const state = segmentStates.get(id) || "red";
-                if (state !== "red") claimedSegments.delete(id);
-            }
+            if (claimedId) claimedSegments.delete(claimedId);
             vehicleBusy = false;
         }
     }
