@@ -99,7 +99,7 @@
             <div id="garageDialogHeader"><div><div style="font-size:12px;color:#66717d">SPRÁVA ZÁKLADNY</div><h2 id="garageDialogTitle" style="margin:3px 0 0">🏚️ Garáž</h2></div><button id="garageDialogClose" type="button" onclick="closeGarageDialog()" aria-label="Zavřít">✕</button></div>
             <section class="garage-section"><div id="garageLevelText" style="font-weight:700">Čeká na umístění základny.</div><div id="garageSlots" style="margin-top:8px;font-size:14px;white-space:pre-line;color:#46515c"></div><div id="garageStatus" style="margin-top:8px;font-size:12px;color:#66717d"></div></section>
             <section class="garage-section"><div style="font-weight:700;margin-bottom:7px">🚚 Vozový park</div><div id="vehicleStatus" style="font-size:13px">Multicara čeká na základnu.</div><div id="vehicleTask" style="font-size:12px;color:#66717d;margin-top:4px">Automatická údržba se spustí po načtení silnic.</div><div id="liazStatus" style="margin-top:8px;font-size:13px;color:#46515c"></div><div id="liazTask" style="font-size:12px;color:#66717d"></div><div id="liazFleetList" style="margin-top:8px;font-size:13px"></div></section>
-            <div class="garage-actions"><button id="garageUpgradeButton" type="button" onclick="buyGarageUpgrade()" style="display:none;padding:10px;border:0;border-radius:8px;background:#365b36;color:white;font-weight:700">Rozšířit garáž – 4 000 Kč</button><button id="buyLiazButton" type="button" onclick="buyLiaz()" style="display:none;padding:10px;border:0;border-radius:8px;background:#365b36;color:white;font-weight:700">Koupit LIAZ – 10 000 Kč</button><button id="buyFinisherButton" type="button" onclick="buyFinisher()" style="display:none;padding:10px;border:0;border-radius:8px;background:#8a5a24;color:white;font-weight:700">Koupit finišer – 50 000 Kč</button><button id="deployLiazButton" type="button" onclick="deployLiaz()" style="display:none;padding:10px;border:0;border-radius:8px;background:#245b8f;color:white;font-weight:700">Nasadit LIAZ do terénu</button></div>
+            <div class="garage-actions"><button id="garageUpgradeButton" type="button" onclick="buyGarageUpgrade()" style="display:none;padding:10px;border:0;border-radius:8px;background:#365b36;color:white;font-weight:700">Rozšířit garáž – 4 000 Kč</button><button id="buyLiazButton" type="button" onclick="buyLiaz()" style="display:none;padding:10px;border:0;border-radius:8px;background:#365b36;color:white;font-weight:700">Koupit LIAZ – 10 000 Kč</button><button id="buyFinisherButton" type="button" onclick="buyFinisher()" style="display:none;padding:10px;border:0;border-radius:8px;background:#8a5a24;color:white;font-weight:700">Koupit finišer – 50 000 Kč</button><button id="buyModernFinisherButton" type="button" onclick="buyModernFinisher()" style="display:none;padding:10px;border:0;border-radius:8px;background:#5b477f;color:white;font-weight:700">Koupit moderní finišér – 200 000 Kč</button><button id="deployLiazButton" type="button" onclick="deployLiaz()" style="display:none;padding:10px;border:0;border-radius:8px;background:#245b8f;color:white;font-weight:700">Nasadit LIAZ do terénu</button></div>
             <div style="margin-top:12px;font-size:11px;color:#7a8490">Každé vozidlo má vlastní stav a automatický pracovní cyklus. Kapacita garáže určuje počet parkovacích míst.</div>
         </div>
     </div>
@@ -136,6 +136,8 @@ if (baseState && typeof baseState === "object") {
     baseState.liazVehicles = baseState.liazVehicles.filter(v => v && typeof v.id === "string").map(v => ({ id: v.id, deployed: !!v.deployed }));
     if (!Array.isArray(baseState.finisherVehicles)) baseState.finisherVehicles = [];
     baseState.finisherVehicles = baseState.finisherVehicles.filter(v => v && typeof v.id === "string").map(v => ({ id: v.id, deployed: !!v.deployed }));
+    if (!Array.isArray(baseState.modernFinisherVehicles)) baseState.modernFinisherVehicles = [];
+    baseState.modernFinisherVehicles = baseState.modernFinisherVehicles.filter(v => v && typeof v.id === "string").map(v => ({ id: v.id, deployed: !!v.deployed }));
 }
 // Přechodová vrstva pro budoucí vícegarážový vozový park.
 let worldFleetState = null;
@@ -164,6 +166,10 @@ function syncWorldFleetState() {
     });
     baseState.finisherVehicles.forEach((vehicle, index) => {
         if (!worldFleetState.vehicles.some(item => item.id === vehicle.id)) worldFleetState.vehicles.push({ id: vehicle.id, type: "finisher", name: "Finišer " + (index + 1), garageId, status: vehicle.deployed ? "deployed" : "parked", createdAt: Date.now() });
+        const record = worldFleetState.vehicles.find(item => item.id === vehicle.id); record.status = vehicle.deployed ? "deployed" : "parked";
+    });
+    baseState.modernFinisherVehicles.forEach((vehicle, index) => {
+        if (!worldFleetState.vehicles.some(item => item.id === vehicle.id)) worldFleetState.vehicles.push({ id: vehicle.id, type: "modern-finisher", name: "Moderní finišér " + (index + 1), garageId, status: vehicle.deployed ? "deployed" : "parked", createdAt: Date.now() });
         const record = worldFleetState.vehicles.find(item => item.id === vehicle.id); record.status = vehicle.deployed ? "deployed" : "parked";
     });
     localStorage.setItem("worldFleetState", JSON.stringify(worldFleetState));
@@ -635,6 +641,7 @@ function renderGaragePanel() {
     const statusNode = document.getElementById("garageStatus");
     const buyButton = document.getElementById("buyLiazButton");
     const buyFinisherButton = document.getElementById("buyFinisherButton");
+    const buyModernFinisherButton = document.getElementById("buyModernFinisherButton");
     const deployButton = document.getElementById("deployLiazButton");
     const level = Math.max(1, Number(baseState.garageLevel) || 1);
     const capacity = [0,1,2,4,8][level] || 8;
@@ -659,17 +666,23 @@ function renderGaragePanel() {
         buyFinisherButton.disabled = occupied >= capacity;
         buyFinisherButton.textContent = occupied >= capacity ? "Garáž plná – rozšiř kapacitu" : "Koupit finišer – 50 000 Kč";
     }
+    if (buyModernFinisherButton) {
+        buyModernFinisherButton.style.display = "inline-block";
+        buyModernFinisherButton.disabled = occupied >= capacity;
+        buyModernFinisherButton.textContent = occupied >= capacity ? "Garáž plná – rozšiř kapacitu" : "Koupit moderní finišér – 200 000 Kč";
+    }
     if (deployButton) deployButton.style.display = "none";
     const list = document.getElementById("liazFleetList");
-    if (list) list.innerHTML = vehicles.filter(v => v.type === "liaz" || v.type === "finisher").map(v => {
-        const isFinisher = v.type === "finisher";
-        const toggle = isFinisher ? "toggleFinisherDeployment" : "toggleLiazDeployment";
-        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:7px;background:#fff;border:1px solid #e0e5ea;border-radius:8px"><span>' + (isFinisher ? "🚜 " : "🚛 ") + v.name + ' · ' + (v.status === "deployed" ? "v terénu" : "v garáži") + '</span><button type="button" onclick="' + toggle + '(\'' + v.id + '\')" style="padding:6px 9px;border:0;border-radius:7px;background:#245b8f;color:white">' + (v.status === "deployed" ? "Zaparkovat" : "Nasadit") + '</button></div>';
+    if (list) list.innerHTML = vehicles.filter(v => v.type === "liaz" || v.type === "finisher" || v.type === "modern-finisher").map(v => {
+        const isFinisher = v.type === "finisher" || v.type === "modern-finisher";
+        const isModernFinisher = v.type === "modern-finisher";
+        const toggle = isModernFinisher ? "toggleModernFinisherDeployment" : isFinisher ? "toggleFinisherDeployment" : "toggleLiazDeployment";
+        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:7px;background:#fff;border:1px solid #e0e5ea;border-radius:8px"><span>' + (isFinisher ? (isModernFinisher ? "🚜⚙️ " : "🚜 ") : "🚛 ") + v.name + ' · ' + (v.status === "deployed" ? "v terénu" : "v garáži") + '</span><button type="button" onclick="' + toggle + '(\'' + v.id + '\')" style="padding:6px 9px;border:0;border-radius:7px;background:#245b8f;color:white">' + (v.status === "deployed" ? "Zaparkovat" : "Nasadit") + '</button></div>';
     }).join("");
     const status = document.getElementById("liazStatus");
     if (status) status.textContent = "🚛 LIAZ: " + vehicles.filter(v => v.type === "liaz").length + " kusů ve vozovém parku.";
     const task = document.getElementById("liazTask");
-    if (task) task.textContent = "LIAZ: 60 km/h · 8 s / 200 m · červená → oranžová · 40 Kč. Finišer: 18 km/h · 45 s / 200 m · oranžová → zelená · 350 Kč.";
+    if (task) task.textContent = "LIAZ: 60 km/h · 8 s / 200 m · červená → oranžová · 40 Kč. Starší finišér: 18 km/h · 45 s / 200 m · 350 Kč. Moderní finišér: 30 km/h · 30 s / 200 m · 300 Kč.";
 }
 function buyLiaz() {
     if (!baseState) return;
@@ -722,6 +735,25 @@ function buyFinisher() {
 }
 function toggleFinisherDeployment(id) {
     const vehicle = baseState && baseState.finisherVehicles.find(v => v.id === id);
+    if (!vehicle) return;
+    vehicle.deployed = !vehicle.deployed;
+    localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    syncWorldFleetState(); renderGaragePanel();
+}
+function buyModernFinisher() {
+    if (!baseState) return;
+    const garageVehicles = worldFleetState.vehicles.filter(v => v.garageId === baseState.garageId);
+    if (garageVehicles.length >= baseState.garageCapacity) { alert("Garáž je plná. Nejdřív ji rozšiř."); return; }
+    if (typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(200000)) {
+        alert("V pokladně nemáš dostatek peněz. Moderní finišér stojí 200 000 Kč."); return;
+    }
+    const id = "vehicle-modern-finisher-" + Date.now().toString(36);
+    baseState.modernFinisherVehicles.push({ id, deployed: false });
+    localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    syncWorldFleetState(); renderGaragePanel();
+}
+function toggleModernFinisherDeployment(id) {
+    const vehicle = baseState && baseState.modernFinisherVehicles.find(v => v.id === id);
     if (!vehicle) return;
     vehicle.deployed = !vehicle.deployed;
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
