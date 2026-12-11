@@ -93,6 +93,10 @@
             <div id="garageSlots" style="margin-top:5px;font-size:13px;color:#46515c"></div>
             <button id="garageUpgradeButton" type="button" onclick="buyGarageUpgrade()" style="display:none;margin-top:8px;padding:8px 10px;border:0;border-radius:7px;background:#365b36;color:white;font-weight:700">Rozšířit garáž – 4 000 Kč</button>
             <div id="garageStatus" style="margin-top:5px;font-size:12px;color:#66717d">Druhé místo bude připraveno pro budoucí LIAZ.</div>
+            <button id="buyLiazButton" type="button" onclick="buyLiaz()" style="display:none;margin-top:8px;padding:8px 10px;border:0;border-radius:7px;background:#365b36;color:white;font-weight:700">Koupit LIAZ – 10 000 Kč</button>
+            <button id="deployLiazButton" type="button" onclick="deployLiaz()" style="display:none;margin-top:8px;padding:8px 10px;border:0;border-radius:7px;background:#245b8f;color:white;font-weight:700">Nasadit LIAZ do terénu</button>
+            <div id="liazStatus" style="margin-top:6px;font-size:12px;color:#46515c"></div>
+            <div id="liazTask" style="font-size:12px;color:#66717d"></div>
         </section>
         <div style="margin-top:4px;font-size:11px;color:#777">World build: autonomous-maintenance-1</div>
     </div>
@@ -123,6 +127,8 @@ try { baseState = JSON.parse(localStorage.getItem("worldBaseState") || "null"); 
 if (baseState && typeof baseState === "object") {
     baseState.garageLevel = baseState.garageLevel >= 2 ? 2 : 1;
     baseState.garageCapacity = baseState.garageLevel >= 2 ? 2 : 1;
+    baseState.liazOwned = !!baseState.liazOwned;
+    baseState.liazDeployed = !!baseState.liazDeployed && baseState.liazOwned;
 }
 let awaitingBasePlacement = !baseState;
 let baseMarker = null;
@@ -573,11 +579,17 @@ function renderGaragePanel() {
     const slotsNode = document.getElementById("garageSlots");
     const button = document.getElementById("garageUpgradeButton");
     const statusNode = document.getElementById("garageStatus");
+    const buyLiazButton = document.getElementById("buyLiazButton");
+    const deployLiazButton = document.getElementById("deployLiazButton");
+    const liazStatusNode = document.getElementById("liazStatus");
+    const liazTaskNode = document.getElementById("liazTask");
     if (!baseState) {
         if (levelNode) levelNode.textContent = "Nejdřív umísti základnu.";
         if (slotsNode) slotsNode.textContent = "";
         if (button) button.style.display = "none";
         if (statusNode) statusNode.textContent = "Garáž půjde rozšířit až po umístění základny.";
+        if (buyLiazButton) buyLiazButton.style.display = "none";
+        if (deployLiazButton) deployLiazButton.style.display = "none";
         return;
     }
     const upgraded = baseState.garageLevel >= 2;
@@ -591,8 +603,51 @@ function renderGaragePanel() {
         button.textContent = "Rozšířit garáž – 4 000 Kč";
     }
     if (statusNode) statusNode.textContent = upgraded
-        ? "Druhé parkovací místo je odemčeno. Nový stroj zatím nepřibývá."
-        : "Rozšíření odemkne druhé parkovací místo. Nový stroj není součástí nákupu.";
+        ? "Druhé parkovací místo je odemčeno. LIAZ lze koupit za 10 000 Kč."
+        : "Rozšíření odemkne druhé parkovací místo. Nákup LIAZ je dostupný až poté.";
+    if (buyLiazButton) {
+        buyLiazButton.style.display = upgraded && !baseState.liazOwned ? "inline-block" : "none";
+        buyLiazButton.disabled = false;
+    }
+    if (deployLiazButton) {
+        deployLiazButton.style.display = upgraded && baseState.liazOwned ? "inline-block" : "none";
+        deployLiazButton.disabled = !!baseState.liazDeployed;
+        deployLiazButton.textContent = baseState.liazDeployed ? "LIAZ je nasazena v terénu" : "Nasadit LIAZ do terénu";
+    }
+    if (liazStatusNode) liazStatusNode.textContent = !upgraded
+        ? "🚛 LIAZ: nejdřív rozšiř garáž."
+        : !baseState.liazOwned
+            ? "🚛 LIAZ: připravena k nákupu. Cena 10 000 Kč."
+            : baseState.liazDeployed
+                ? "🚛 LIAZ: zakoupena a nasazena."
+                : "🚛 LIAZ: zakoupena, čeká v garáži na nasazení.";
+    if (liazTaskNode && !baseState.liazDeployed) liazTaskNode.textContent = "60 km/h · oprava 200 m za 8 s · červená → oranžová · provoz 40 Kč / 200 m.";
+}
+function buyLiaz() {
+    if (!baseState || baseState.garageLevel < 2) {
+        alert("LIAZ můžeš koupit až po rozšíření garáže.");
+        return;
+    }
+    if (baseState.liazOwned) { renderGaragePanel(); return; }
+    if (typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(10000)) {
+        alert("V pokladně nemáš dostatek peněz. LIAZ stojí 10 000 Kč.");
+        return;
+    }
+    baseState.liazOwned = true;
+    baseState.liazDeployed = false;
+    localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    renderGaragePanel();
+}
+function deployLiaz() {
+    if (!baseState || baseState.garageLevel < 2 || !baseState.liazOwned) {
+        alert("Nejdřív rozšiř garáž a kup LIAZ.");
+        return;
+    }
+    baseState.liazDeployed = true;
+    localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    renderGaragePanel();
+    const status = document.getElementById("roadPlacementStatus");
+    if (status) status.textContent = "🚛 LIAZ vyjela do terénu. Bude automaticky vyhledávat červené silniční úseky.";
 }
 function buyGarageUpgrade() {
     if (!baseState) {
