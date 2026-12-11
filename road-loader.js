@@ -655,11 +655,7 @@
             }
             const origin = vehiclePosition ? nearestGraphNode(vehiclePosition) : base;
             if (!origin) return;
-            const deployedIds = getDeployedLiazIds();
-            const fleetIndex = Math.max(0, deployedIds.indexOf(vehicleId));
-            const fleetSize = Math.max(1, deployedIds.length);
-            const preferredBearing = fleetIndex * (360 / fleetSize);
-            const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
+            const job = findNearestRedJob(origin.node);
             if (!job) {
                 await returnToBase();
                 updateVehiclePanel("v základně", "V dostupné silniční síti není žádný volný červený úsek.");
@@ -742,6 +738,15 @@
         } catch (_) { return []; }
     }
 
+    // Stabilní rozdělení pracovních vozidel do různých směrů od základny.
+    function preferredFleetBearing(vehicleId, includeMulticar = false) {
+        const ids = getDeployedLiazIds().slice().sort();
+        const fleet = includeMulticar ? ["vehicle-multicar-1", ...ids] : ids;
+        const index = fleet.indexOf(vehicleId);
+        if (index < 0 || fleet.length < 2) return null;
+        return index * (360 / fleet.length);
+    }
+
     function updateLiazPanel(vehicleId, status, task) {
         const node = document.getElementById("liazStatus");
         const taskNode = document.getElementById("liazTask");
@@ -760,7 +765,8 @@
             const position = liazPositions.get(vehicleId) || null;
             const origin = position ? nearestGraphNode(position) : base;
             if (!origin) return;
-            const job = findNearestRedJob(origin.node);
+            const preferredBearing = preferredFleetBearing(vehicleId, true);
+            const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
             if (!job) {
                 if (position) {
                     const home = shortestPath(origin.node.key, base.node.key);
@@ -841,7 +847,10 @@
         try{
             const base=nearestGraphNode(baseState.coordinates);if(!base)return;
             const position=finisherPositions.get(vehicleId)||null,origin=position?nearestGraphNode(position):base;if(!origin)return;
-            const job=findNearestOrangeJob(origin.node);
+            const activeIds=getDeployedFinisherIds().slice().sort();
+            const fleetIndex=activeIds.indexOf(vehicleId);
+            const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
+            const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing);
             if(!job){
                 if(position){const home=shortestPath(origin.node.key,base.node.key);if(home)await animateFinisherAlong(home,vehicleId);finisherPositions.delete(vehicleId);const marker=finisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);finisherMarkers.delete(vehicleId);}}
                 return;
@@ -887,7 +896,10 @@
         try{
             const base=nearestGraphNode(baseState.coordinates);if(!base)return;
             const position=modernFinisherPositions.get(vehicleId)||null,origin=position?nearestGraphNode(position):base;if(!origin)return;
-            const job=findNearestOrangeJob(origin.node);
+            const activeIds=getDeployedFinisherIds().slice().sort();
+            const fleetIndex=activeIds.indexOf(vehicleId);
+            const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
+            const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing);
             if(!job){
                 if(position){const home=shortestPath(origin.node.key,base.node.key);if(home)await animateModernFinisherAlong(home,vehicleId);modernFinisherPositions.delete(vehicleId);const marker=modernFinisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(vehicleId);}}
                 return;
