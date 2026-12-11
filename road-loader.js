@@ -474,7 +474,22 @@
         }
     }
 
-    function findNearestRedJob(startNode) {
+    function bearingDegrees(from, to) {
+        const lat1 = from[1] * Math.PI / 180;
+        const lat2 = to[1] * Math.PI / 180;
+        const dLon = (to[0] - from[0]) * Math.PI / 180;
+        const y = Math.sin(dLon) * Math.cos(lat2);
+        const x = Math.cos(lat1) * Math.sin(lat2) -
+            Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+        return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+    }
+
+    function angularDifference(a, b) {
+        const diff = Math.abs(a - b) % 360;
+        return Math.min(diff, 360 - diff);
+    }
+
+    function findNearestRedJob(startNode, directionOrigin = null, preferredBearing = null) {
         const distances = new Map([[startNode.key, 0]]);
         const previous = new Map();
         const pending = new Set([startNode.key]);
@@ -502,8 +517,17 @@
             for (const point of segment.coordinates) {
                 const key = graphNodeKey(point);
                 const distance = distances.get(key);
-                if (distance === undefined || (best && distance >= best.distance)) continue;
-                best = { segment, targetKey: key, distance };
+                if (distance === undefined) continue;
+                let score = distance;
+                if (directionOrigin && preferredBearing !== null) {
+                    const bearing = bearingDegrees(directionOrigin, roadGraph.get(key).point);
+                    const angle = angularDifference(bearing, preferredBearing);
+                    // Soft directional preference: separate fleets when possible,
+                    // but keep reachable roads eligible if the preferred sector is empty.
+                    score += 3000 * (angle / 180);
+                }
+                if (best && score >= best.score) continue;
+                best = { segment, targetKey: key, distance, score };
             }
         }
         if (!best) return null;
@@ -558,7 +582,11 @@
             }
             const origin = vehiclePosition ? nearestGraphNode(vehiclePosition) : base;
             if (!origin) return;
-            const job = findNearestRedJob(origin.node);
+            const deployedIds = getDeployedLiazIds();
+            const fleetIndex = Math.max(0, deployedIds.indexOf(vehicleId));
+            const fleetSize = Math.max(1, deployedIds.length);
+            const preferredBearing = fleetIndex * (360 / fleetSize);
+            const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
             if (!job) {
                 await returnToBase();
                 updateVehiclePanel("v základně", "V dostupné silniční síti není žádný volný červený úsek.");
