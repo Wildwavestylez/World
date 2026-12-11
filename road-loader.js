@@ -498,7 +498,7 @@
 
         let best = null;
         for (const segment of segmentObjects.values()) {
-            if ((segmentStates.get(segment.id) || "red") !== "red") continue;
+            if ((segmentStates.get(segment.id) || "red") !== "red" || claimedSegments.has(segment.id)) continue;
             for (const point of segment.coordinates) {
                 const key = graphNodeKey(point);
                 const distance = distances.get(key);
@@ -560,9 +560,11 @@
             const job = findNearestRedJob(origin.node);
             if (!job) {
                 await returnToBase();
-                updateVehiclePanel("v základně", "V dostupné silniční síti není žádný červený úsek.");
+                updateVehiclePanel("v základně", "V dostupné silniční síti není žádný volný červený úsek.");
                 return;
             }
+            if (claimedSegments.has(job.segment.id)) return;
+            claimedSegments.add(job.segment.id);
             renderVehicleMarker(origin.node.point, job.path.coordinates[1]);
             updateVehiclePanel("na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
             await animateVehicleAlong(job.path);
@@ -585,6 +587,11 @@
             updateVehiclePanel("čeká", "Navigační chyba: " + (error.message || "neznámá chyba"));
             await returnToBase();
         } finally {
+            // Uvolníme případný úsek, který Multicara právě zpracovávala.
+            for (const id of [...claimedSegments]) {
+                const state = segmentStates.get(id) || "red";
+                if (state !== "red") claimedSegments.delete(id);
+            }
             vehicleBusy = false;
         }
     }
