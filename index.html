@@ -98,9 +98,9 @@
         <div id="garageDialogCard">
             <div id="garageDialogHeader"><div><div style="font-size:12px;color:#66717d">SPRÁVA ZÁKLADNY</div><h2 id="garageDialogTitle" style="margin:3px 0 0">🏚️ Garáž</h2></div><button id="garageDialogClose" type="button" onclick="closeGarageDialog()" aria-label="Zavřít">✕</button></div>
             <section class="garage-section"><div id="garageLevelText" style="font-weight:700">Čeká na umístění základny.</div><div id="garageSlots" style="margin-top:8px;font-size:14px;white-space:pre-line;color:#46515c"></div><div id="garageStatus" style="margin-top:8px;font-size:12px;color:#66717d"></div></section>
-            <section class="garage-section"><div style="font-weight:700;margin-bottom:7px">🚚 Vozový park</div><div id="vehicleStatus" style="font-size:13px">Multicara čeká na základnu.</div><div id="vehicleTask" style="font-size:12px;color:#66717d;margin-top:4px">Automatická údržba se spustí po načtení silnic.</div><div id="liazStatus" style="margin-top:8px;font-size:13px;color:#46515c"></div><div id="liazTask" style="font-size:12px;color:#66717d"></div></section>
+            <section class="garage-section"><div style="font-weight:700;margin-bottom:7px">🚚 Vozový park</div><div id="vehicleStatus" style="font-size:13px">Multicara čeká na základnu.</div><div id="vehicleTask" style="font-size:12px;color:#66717d;margin-top:4px">Automatická údržba se spustí po načtení silnic.</div><div id="liazStatus" style="margin-top:8px;font-size:13px;color:#46515c"></div><div id="liazTask" style="font-size:12px;color:#66717d"></div><div id="liazFleetList" style="margin-top:8px;font-size:13px"></div></section>
             <div class="garage-actions"><button id="garageUpgradeButton" type="button" onclick="buyGarageUpgrade()" style="display:none;padding:10px;border:0;border-radius:8px;background:#365b36;color:white;font-weight:700">Rozšířit garáž – 4 000 Kč</button><button id="buyLiazButton" type="button" onclick="buyLiaz()" style="display:none;padding:10px;border:0;border-radius:8px;background:#365b36;color:white;font-weight:700">Koupit LIAZ – 10 000 Kč</button><button id="deployLiazButton" type="button" onclick="deployLiaz()" style="display:none;padding:10px;border:0;border-radius:8px;background:#245b8f;color:white;font-weight:700">Nasadit LIAZ do terénu</button></div>
-            <div style="margin-top:12px;font-size:11px;color:#7a8490">Další typy garáží a více kusů vozidel budou navázány na společný vozový park.</div>
+            <div style="margin-top:12px;font-size:11px;color:#7a8490">Každé vozidlo má vlastní stav a automatický pracovní cyklus. Kapacita garáže určuje počet parkovacích míst.</div>
         </div>
     </div>
     <div id="startLocationPanel" role="dialog" aria-modal="true" aria-labelledby="startLocationTitle">
@@ -128,10 +128,11 @@ let awaitingStartingLocation = !savedPolygon;
 let baseState = null;
 try { baseState = JSON.parse(localStorage.getItem("worldBaseState") || "null"); } catch (_) {}
 if (baseState && typeof baseState === "object") {
-    baseState.garageLevel = baseState.garageLevel >= 2 ? 2 : 1;
-    baseState.garageCapacity = baseState.garageLevel >= 2 ? 2 : 1;
-    baseState.liazOwned = !!baseState.liazOwned;
+    baseState.garageLevel = Math.max(1, Math.min(4, Number(baseState.garageLevel) || 1));
+    baseState.garageCapacity = [0, 1, 2, 4, 8][baseState.garageLevel];
+    baseState.liazOwned = !!baseState.liazOwned || (Array.isArray(baseState.liazVehicles) && baseState.liazVehicles.length > 0);
     baseState.liazDeployed = !!baseState.liazDeployed && baseState.liazOwned;
+    if (!Array.isArray(baseState.liazVehicles)) baseState.liazVehicles = baseState.liazOwned ? [{ id: "vehicle-liaz-1", deployed: baseState.liazDeployed }] : [];
 }
 // Přechodová vrstva pro budoucí vícegarážový vozový park.
 let worldFleetState = null;
@@ -154,11 +155,13 @@ function syncWorldFleetState() {
     if (!worldFleetState.vehicles.some(item => item.id === "vehicle-multicar-1")) {
         worldFleetState.vehicles.push({ id: "vehicle-multicar-1", type: "multicar", name: "Multicara", garageId, status: "deployed", legacyAutomation: true, createdAt: baseState.createdAt || Date.now() });
     }
-    if (baseState.liazOwned && !worldFleetState.vehicles.some(item => item.id === "vehicle-liaz-1")) {
-        worldFleetState.vehicles.push({ id: "vehicle-liaz-1", type: "liaz", name: "LIAZ", garageId, status: baseState.liazDeployed ? "deployed" : "parked", legacyAutomation: true, createdAt: Date.now() });
-    }
-    const liaz = worldFleetState.vehicles.find(item => item.id === "vehicle-liaz-1");
-    if (liaz) liaz.status = baseState.liazDeployed ? "deployed" : "parked";
+    baseState.liazVehicles.forEach((vehicle, index) => {
+        if (!worldFleetState.vehicles.some(item => item.id === vehicle.id)) {
+            worldFleetState.vehicles.push({ id: vehicle.id, type: "liaz", name: "LIAZ " + (index + 1), garageId, status: vehicle.deployed ? "deployed" : "parked", legacyAutomation: true, createdAt: Date.now() });
+        }
+        const record = worldFleetState.vehicles.find(item => item.id === vehicle.id);
+        record.status = vehicle.deployed ? "deployed" : "parked";
+    });
     localStorage.setItem("worldFleetState", JSON.stringify(worldFleetState));
 }
 if (baseState) syncWorldFleetState();
@@ -620,103 +623,95 @@ function closeGarageDialog() {
 document.addEventListener("keydown", event => { if (event.key === "Escape") closeGarageDialog(); });
 
 function renderGaragePanel() {
+    if (!baseState) return;
+    syncWorldFleetState();
     const levelNode = document.getElementById("garageLevelText");
     const slotsNode = document.getElementById("garageSlots");
-    const button = document.getElementById("garageUpgradeButton");
+    const upgradeButton = document.getElementById("garageUpgradeButton");
     const statusNode = document.getElementById("garageStatus");
-    const buyLiazButton = document.getElementById("buyLiazButton");
-    const deployLiazButton = document.getElementById("deployLiazButton");
-    const liazStatusNode = document.getElementById("liazStatus");
-    const liazTaskNode = document.getElementById("liazTask");
-    if (!baseState) {
-        if (levelNode) levelNode.textContent = "Nejdřív umísti základnu.";
-        if (slotsNode) slotsNode.textContent = "";
-        if (button) button.style.display = "none";
-        if (statusNode) statusNode.textContent = "Garáž půjde rozšířit až po umístění základny.";
-        if (buyLiazButton) buyLiazButton.style.display = "none";
-        if (deployLiazButton) deployLiazButton.style.display = "none";
-        return;
+    const buyButton = document.getElementById("buyLiazButton");
+    const deployButton = document.getElementById("deployLiazButton");
+    const level = Math.max(1, Number(baseState.garageLevel) || 1);
+    const capacity = [0,1,2,4,8][level] || 8;
+    const vehicles = worldFleetState.vehicles.filter(v => v.garageId === baseState.garageId);
+    const occupied = vehicles.length;
+    const nextCost = level === 1 ? 4000 : level === 2 ? 25000 : level === 3 ? 100000 : 0;
+    const nextCapacity = [0,1,2,4,8][Math.min(4, level + 1)];
+    if (levelNode) levelNode.textContent = "Úroveň " + ["","I – startovní přístřešek","II – rozšířený hangárek","III – střední depo","IV – velké depo"][level] + " · " + capacity + " stání";
+    if (slotsNode) slotsNode.textContent = "Obsazeno: " + occupied + " / " + capacity + " stání\n" + vehicles.map(v => (v.type === "multicar" ? "🚚 " : "🚛 ") + v.name + " – " + (v.status === "deployed" ? "v terénu" : "v garáži")).join("\n");
+    if (statusNode) statusNode.textContent = level < 4 ? "Další rozšíření: " + nextCapacity + " stání · " + nextCost.toLocaleString("cs-CZ") + " Kč." : "Nejvyšší úroveň této garáže.";
+    if (upgradeButton) {
+        upgradeButton.style.display = level < 4 ? "inline-block" : "none";
+        upgradeButton.textContent = level === 1 ? "Rozšířit garáž – 4 000 Kč" : "Vylepšit depo – " + nextCost.toLocaleString("cs-CZ") + " Kč";
     }
-    const upgraded = baseState.garageLevel >= 2;
-    if (levelNode) levelNode.textContent = upgraded ? "Úroveň II – opravený a mírně rozšířený plechový hangárek." : "Úroveň I – starý, částečně zřícený plechový přístřešek.";
-    if (slotsNode) slotsNode.textContent = upgraded
-        ? "🚚 Místo 1: Multicara obsazeno\n🚛 Místo 2: " + (baseState.liazOwned ? (baseState.liazDeployed ? "LIAZ nasazena v terénu" : "LIAZ zakoupena – připravena k nasazení") : "volné – čeká na LIAZ")
-        : "🚚 Místo 1: Multicara obsazeno";
-    if (button) {
-        button.style.display = upgraded ? "none" : "inline-block";
-        button.disabled = false;
-        button.textContent = "Rozšířit garáž – 4 000 Kč";
+    if (buyButton) {
+        buyButton.style.display = "inline-block";
+        buyButton.disabled = occupied >= capacity;
+        buyButton.textContent = occupied >= capacity ? "Garáž plná – rozšiř kapacitu" : "Koupit LIAZ – 10 000 Kč";
     }
-    if (statusNode) statusNode.textContent = upgraded
-        ? "Druhé parkovací místo je odemčeno. LIAZ lze koupit za 10 000 Kč."
-        : "Rozšíření odemkne druhé parkovací místo. Nákup LIAZ je dostupný až poté.";
-    if (buyLiazButton) {
-        buyLiazButton.style.display = upgraded && !baseState.liazOwned ? "inline-block" : "none";
-        buyLiazButton.disabled = false;
-    }
-    if (deployLiazButton) {
-        deployLiazButton.style.display = upgraded && baseState.liazOwned ? "inline-block" : "none";
-        deployLiazButton.disabled = !!baseState.liazDeployed;
-        deployLiazButton.textContent = baseState.liazDeployed ? "LIAZ je nasazena v terénu" : "Nasadit LIAZ do terénu";
-    }
-    if (liazStatusNode) liazStatusNode.textContent = !upgraded
-        ? "🚛 LIAZ: nejdřív rozšiř garáž."
-        : !baseState.liazOwned
-            ? "🚛 LIAZ: připravena k nákupu. Cena 10 000 Kč."
-            : baseState.liazDeployed
-                ? "🚛 LIAZ: zakoupena a nasazena."
-                : "🚛 LIAZ: zakoupena, čeká v garáži na nasazení.";
-    if (liazTaskNode && !baseState.liazDeployed) liazTaskNode.textContent = "60 km/h · oprava 200 m za 8 s · červená → oranžová · provoz 40 Kč / 200 m.";
+    if (deployButton) deployButton.style.display = "none";
+    const list = document.getElementById("liazFleetList");
+    if (list) list.innerHTML = vehicles.filter(v => v.type === "liaz").map(v =>
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:7px;background:#fff;border:1px solid #e0e5ea;border-radius:8px"><span>🚛 ' + v.name + ' · ' + (v.status === "deployed" ? "v terénu" : "v garáži") + '</span><button type="button" onclick="toggleLiazDeployment(\'' + v.id + '\')" style="padding:6px 9px;border:0;border-radius:7px;background:#245b8f;color:white">' + (v.status === "deployed" ? "Zaparkovat" : "Nasadit") + '</button></div>'
+    ).join("");
+    const status = document.getElementById("liazStatus");
+    if (status) status.textContent = "🚛 LIAZ: " + vehicles.filter(v => v.type === "liaz").length + " kusů ve vozovém parku.";
+    const task = document.getElementById("liazTask");
+    if (task) task.textContent = "60 km/h · oprava 200 m za 8 s · červená → oranžová · 40 Kč / 200 m.";
 }
 function buyLiaz() {
-    if (!baseState || baseState.garageLevel < 2) {
-        alert("LIAZ můžeš koupit až po rozšíření garáže.");
+    if (!baseState) return;
+    const garageVehicles = worldFleetState.vehicles.filter(v => v.garageId === baseState.garageId);
+    if (garageVehicles.length >= baseState.garageCapacity) {
+        alert("Garáž je plná. Nejdřív ji rozšiř.");
         return;
     }
-    if (baseState.liazOwned) { renderGaragePanel(); return; }
     if (typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(10000)) {
         alert("V pokladně nemáš dostatek peněz. LIAZ stojí 10 000 Kč.");
         return;
     }
+    const index = baseState.liazVehicles.length + 1;
+    const id = "vehicle-liaz-" + Date.now().toString(36) + "-" + index;
+    baseState.liazVehicles.push({ id, deployed: false });
     baseState.liazOwned = true;
-    baseState.liazDeployed = false;
+    baseState.liazDeployed = baseState.liazVehicles.some(v => v.deployed);
+    localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    syncWorldFleetState();
+    renderGaragePanel();
+}
+function toggleLiazDeployment(id) {
+    const vehicle = baseState && baseState.liazVehicles.find(v => v.id === id);
+    if (!vehicle) return;
+    vehicle.deployed = !vehicle.deployed;
+    baseState.liazDeployed = baseState.liazVehicles.some(v => v.deployed);
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState();
     renderGaragePanel();
 }
 function deployLiaz() {
-    if (!baseState || baseState.garageLevel < 2 || !baseState.liazOwned) {
-        alert("Nejdřív rozšiř garáž a kup LIAZ.");
-        return;
-    }
+    if (!baseState || !baseState.liazVehicles.length) return;
+    baseState.liazVehicles.forEach(v => v.deployed = true);
     baseState.liazDeployed = true;
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState();
     renderGaragePanel();
-    const status = document.getElementById("roadPlacementStatus");
-    if (status) status.textContent = "🚛 LIAZ vyjela do terénu. Bude automaticky vyhledávat červené silniční úseky.";
 }
 function buyGarageUpgrade() {
-    if (!baseState) {
-        alert("Nejdřív umísti základnu.");
+    if (!baseState) return;
+    const level = Number(baseState.garageLevel) || 1;
+    if (level >= 4) return;
+    const costs = { 1: 4000, 2: 25000, 3: 100000 };
+    const cost = costs[level];
+    if (typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(cost)) {
+        alert("V pokladně nemáš dostatek peněz. Rozšíření stojí " + cost.toLocaleString("cs-CZ") + " Kč.");
         return;
     }
-    if (baseState.garageLevel >= 2) {
-        renderGaragePanel();
-        return;
-    }
-    if (typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(4000)) {
-        alert("V pokladně nemáš dostatek peněz. Rozšíření stojí 4 000 Kč.");
-        return;
-    }
-    baseState.garageLevel = 2;
-    baseState.garageCapacity = 2;
+    baseState.garageLevel = level + 1;
+    baseState.garageCapacity = [0,1,2,4,8][baseState.garageLevel];
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState();
     renderBaseMarker();
     renderGaragePanel();
-    const placementStatus = document.getElementById("roadPlacementStatus");
-    if (placementStatus) placementStatus.textContent = "Základna má rozšířený hangárek se dvěma parkovacími místy. Druhé čeká na budoucí LIAZ.";
 }
 function beginBasePlacement() {
     if (!awaitingBasePlacement && baseState) {
