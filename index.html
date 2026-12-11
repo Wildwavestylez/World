@@ -409,12 +409,14 @@ let dominantGrowthDirection = "east";
 let growthDirectionInitialized = false;
 let localGrowthNoise = {};
 
-// Zesílená expanzní vlna se odemyká až při skutečné rozloze 1 000 km².
-// Do té doby zůstává běžná expanze 45–55 m a bez lokálního bonusu.
+// Dva samostatné režimy lokální expanzní vlny:
+// Od 1 000. kroku do 1 000 km²: malý bonus s vrcholem +100 m.
+// Od 1 000 km² včetně: původní velký bonus s vrcholem +1 350 m.
+const EXPANSION_WAVE_START_TURN = 1000;
 const EXPANSION_WAVE_START_AREA_KM2 = 1000;
 const EXPANSION_WAVE_ROTATIONS = 20;
-// Vrchol +100 m, po obou stranách postupné zeslabování (10 hran na každou stranu).
-const expansionWaveBonuses = [100,90,80,70,60,50,40,30,20,10,5];
+const expansionWaveBonusesSmall = [100,90,80,70,60,50,40,30,20,10,5];
+const expansionWaveBonusesLarge = [1350,1260,1170,1103,1035,990,945,878,810,743,675,608,540,473,405,338,270,216,162,117,72];
 let expansionWave = null;
 let waveRotationCount = 0;
 let nextExpansionWaveTurn = 0;
@@ -595,18 +597,19 @@ function startExpansionWave(points) {
     console.log("🌊 Připravena expanzní vlna na bodě", anchorIndex);
 }
 
-function getExpansionWaveBonus(points, index) {
+function getExpansionWaveBonus(points, index, currentAreaKm2) {
     if (!expansionWave || points.length < 3) return 0;
-    // Kotevní vrchol sledujeme podle indexu; jeho identita se upravuje při dělení/ořezu hran. 
+    // Kotevní vrchol sledujeme podle indexu; jeho identita se upravuje při dělení/ořezu hran.
     const anchorIndex = ((Math.floor(expansionWave.anchorIndex || 0) % points.length) + points.length) % points.length;
     let offset = index-anchorIndex;
     if (offset > points.length/2) offset -= points.length;
     if (offset < -points.length/2) offset += points.length;
     const neighborDistance = Math.abs(offset);
-    if (neighborDistance >= expansionWaveBonuses.length) return 0;
-
-    // Vlna jede po celou dobu své aktivní fáze na plný výkon.
-    return expansionWaveBonuses[neighborDistance];
+    const profile = currentAreaKm2 >= EXPANSION_WAVE_START_AREA_KM2
+        ? expansionWaveBonusesLarge
+        : expansionWaveBonusesSmall;
+    if (neighborDistance >= profile.length) return 0;
+    return profile[neighborDistance];
 }
 
 function projectPolygon(points) {
@@ -745,13 +748,12 @@ function expandPolygon() {
     turn++;
 
     const currentAreaKm2 = calculatePolygonArea(polygonPoints);
-    if (currentAreaKm2 < EXPANSION_WAVE_START_AREA_KM2) {
-        // Pod prahem 1 000 km² běží pouze klidná běžná expanze.
-        expansionWave = null;
-        waveRotationCount = 0;
-        nextExpansionWaveTurn = 0;
-        updateExpansionWaveHighlight();
-    } else if (!expansionWave && turn >= nextExpansionWaveTurn) {
+    if (!expansionWave && (
+        currentAreaKm2 >= EXPANSION_WAVE_START_AREA_KM2 ||
+        turn >= EXPANSION_WAVE_START_TURN
+    ) && turn >= nextExpansionWaveTurn) {
+        // Před 1 000 km² se aktivuje malá vlna až od 1 000. kroku;
+        // od 1 000 km² se používá původní velká vlna.
         startExpansionWave(projectPolygon(polygonPoints).points);
     }
 
@@ -809,7 +811,7 @@ function expandPolygon() {
         ? 200 + Math.random() * 50
         : 45 + Math.random() * 10;
     const pulse=Math.random()<0.07?(1.12+Math.random()*0.18):1;
-    const waveBonus = getExpansionWaveBonus(original,index);
+    const waveBonus = getExpansionWaveBonus(original,index,currentAreaKm2);
     const distance=baseStep*multiplier*localNoise*pulse + waveBonus;
     let candidate=original.map(p=>({x:p.x,y:p.y}));
     const notch=findNotchRescueTarget(original,index);
