@@ -72,6 +72,10 @@
     const finisherBusy = new Set();
     const finisherTimers = new Map();
     const finisherPositions = new Map();
+    const modernFinisherMarkers = new Map();
+    const modernFinisherBusy = new Set();
+    const modernFinisherTimers = new Map();
+    const modernFinisherPositions = new Map();
     const claimedSegments = new Set();
 
     const statusNode = document.createElement("div");
