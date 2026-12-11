@@ -12,6 +12,9 @@
     const VEHICLE_SPEED_MPS = 9;
     const REPAIR_DURATION_MS = 15000; // Multicara: 15 sekund na 200m úsek.
     const VEHICLE_POLL_MS = 5000;
+    const LIAZ_SPEED_MPS = 60 / 3.6;
+    const LIAZ_REPAIR_DURATION_MS = 8000;
+    const LIAZ_REPAIR_COST_PER_200M = 40;
     const SCAN_INTERVAL_MS = 12000;
     const REQUEST_GAP_MS = 10000;
     const MAX_NEW_TILES_PER_SCAN = 8;
@@ -55,6 +58,11 @@
     let vehicleTimer = null;
     let vehiclePosition = null;
     let vehicleStatusText = "Čeká na základnu.";
+    let liazMarker = null;
+    let liazBusy = false;
+    let liazTimer = null;
+    let liazPosition = null;
+    const claimedSegments = new Set();
 
     const statusNode = document.createElement("div");
     statusNode.id = STATUS_ID;
@@ -587,6 +595,105 @@
         maintenanceCycle();
     }
 
+    function renderLiazMarker(point) {
+        const icon = L.divIcon({
+            className: "maintenance-liaz-marker",
+            html: '<div style="font-size:27px;line-height:30px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff;transform:none">🚛</div>',
+            iconSize: [32, 32], iconAnchor: [16, 16]
+        });
+        if (!liazMarker) {
+            liazMarker = L.marker([point[1], point[0]], { icon, interactive: false, zIndexOffset: 1001 }).addTo(map);
+        } else {
+            liazMarker.setLatLng([point[1], point[0]]);
+        }
+    }
+
+    async function animateLiazAlong(path) {
+        const coords = path.coordinates;
+        if (!coords || coords.length < 2) return;
+        for (let i = 1; i < coords.length; i++) {
+            const a = coords[i - 1], b = coords[i];
+            const duration = Math.max(180, haversine(a, b) / LIAZ_SPEED_MPS * 1000);
+            const started = performance.now();
+            await new Promise(resolve => {
+                function frame(now) {
+                    const t = Math.min(1, (now - started) / duration);
+                    renderLiazMarker([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+                    if (t < 1) requestAnimationFrame(frame);
+                    else resolve();
+                }
+                requestAnimationFrame(frame);
+            });
+        }
+    }
+
+    function isLiazDeployed() {
+        try {
+            const state = JSON.parse(localStorage.getItem("worldBaseState") || "null");
+            return !!(state && state.liazOwned && state.liazDeployed);
+        } catch (_) { return false; }
+    }
+
+    function updateLiazPanel(status, task) {
+        const node = document.getElementById("liazStatus");
+        const taskNode = document.getElementById("liazTask");
+        if (node) node.textContent = "🚛 LIAZ: " + status;
+        if (taskNode) taskNode.textContent = task || "";
+    }
+
+    async function liazCycle() {
+        if (liazBusy || !isLiazDeployed() || !baseState || !Array.isArray(baseState.coordinates) || roadGraph.size === 0) return;
+        liazBusy = true;
+        let claimedId = null;
+        try {
+            const base = nearestGraphNode(baseState.coordinates);
+            if (!base) { updateLiazPanel("čeká", "V okolí základny zatím není silniční síť."); return; }
+            const origin = liazPosition ? nearestGraphNode(liazPosition) : base;
+            if (!origin) return;
+            const job = findNearestRedJob(origin.node);
+            if (!job) {
+                if (liazPosition) {
+                    const home = shortestPath(origin.node.key, base.node.key);
+                    if (home) await animateLiazAlong(home);
+                    liazPosition = null;
+                    if (liazMarker) { map.removeLayer(liazMarker); liazMarker = null; }
+                }
+                updateLiazPanel("v základně", "V dostupné síti není žádný volný červený úsek.");
+                return;
+            }
+            if (claimedSegments.has(job.segment.id)) return;
+            claimedSegments.add(job.segment.id);
+            claimedId = job.segment.id;
+            renderLiazMarker(origin.node.point);
+            updateLiazPanel("na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
+            await animateLiazAlong(job.path);
+            liazPosition = [job.target.point[1], job.target.point[0]];
+            const cost = Math.max(1, Math.ceil(job.segment.lengthM / SEGMENT_LENGTH_M * LIAZ_REPAIR_COST_PER_200M));
+            const wallet = typeof window.getWorldWalletBalance === "function" ? window.getWorldWalletBalance() : 0;
+            if (wallet + 1e-8 < cost || typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(cost)) {
+                updateLiazPanel("bez práce – nedostatek peněz", "Oprava stojí " + cost.toFixed(2) + " Kč.");
+                return;
+            }
+            updateLiazPanel("opravuje silnici", "Provizorní oprava úseku " + Math.round(job.segment.lengthM) + " m · " + cost.toFixed(2) + " Kč.");
+            await new Promise(resolve => setTimeout(resolve, LIAZ_REPAIR_DURATION_MS));
+            await saveSegmentState(job.segment.id, "orange");
+            redrawRoads();
+            updateLiazPanel("hotovo", "Úsek změněn na oranžový. Hledám další práci.");
+        } catch (error) {
+            console.warn("Údržba LIAZ selhala:", error);
+            updateLiazPanel("čeká", "Navigační chyba: " + (error.message || "neznámá chyba"));
+        } finally {
+            if (claimedId) claimedSegments.delete(claimedId);
+            liazBusy = false;
+        }
+    }
+
+    function startLiazAutomation() {
+        if (liazTimer) clearInterval(liazTimer);
+        liazTimer = setInterval(liazCycle, VEHICLE_POLL_MS);
+        liazCycle();
+    }
+
     function updateStatus(message, warning) {
         statusNode.style.color = warning ? "#9a4d16" : "#365b36";
         statusNode.textContent = message;
@@ -686,6 +793,7 @@
                 " unikátních silnic / " + cachedTiles.size + " uložených oblastí. " +
                 "Nová data se doplňují podle růstu území.", false);
             startMaintenanceAutomation();
+            startLiazAutomation();
             scanPolygon();
             setInterval(scanPolygon, SCAN_INTERVAL_MS);
             map.on("moveend", scanPolygon);
