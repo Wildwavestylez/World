@@ -409,15 +409,17 @@ let dominantGrowthDirection = "east";
 let growthDirectionInitialized = false;
 let localGrowthNoise = {};
 
-// Lokální expanzní vlna: po 1000 tazích zesílí náhodnou oblast po 20 průchodech hranice.
-const EXPANSION_WAVE_START_TURN = 1000;
+// Zesílená expanzní vlna se odemyká až při skutečné rozloze 1 000 km².
+// Do té doby zůstává běžná expanze 45–55 m a bez lokálního bonusu.
+const EXPANSION_WAVE_START_AREA_KM2 = 1000;
 const EXPANSION_WAVE_ROTATIONS = 20;
-const expansionWaveBonuses = [1350,1260,1170,1103,1035,990,945,878,810,743,675,608,540,473,405,338,270,216,162,117,72];
+// Vrchol +100 m, po obou stranách postupné zeslabování (10 hran na každou stranu).
+const expansionWaveBonuses = [100,90,80,70,60,50,40,30,20,10,5];
 let expansionWave = null;
 let waveRotationCount = 0;
-let nextExpansionWaveTurn = EXPANSION_WAVE_START_TURN;
+let nextExpansionWaveTurn = 0;
 
-// Samostatná vizuální vrstva: 20 hran před kotevním vrcholem a 20 za ním.
+// Samostatná vizuální vrstva: 10 hran před kotevním vrcholem a 10 za ním.
 const expansionWaveLayer = L.featureGroup().addTo(map);
 function updateExpansionWaveHighlight() {
     expansionWaveLayer.clearLayers();
@@ -426,9 +428,9 @@ function updateExpansionWaveHighlight() {
     const count = polygonPoints.length;
     const anchorIndex = ((Math.floor(expansionWave.anchorIndex || 0) % count) + count) % count;
 
-    // Kotevní vrchol je střed: 20 vrcholů na každou stranu, celkem 40 hran.
+    // Kotevní vrchol je střed: 10 vrcholů na každou stranu, celkem 20 hran.
     const edgeIndexes = new Set();
-    for (let offset = -20; offset < 20; offset++) {
+    for (let offset = -10; offset < 10; offset++) {
         edgeIndexes.add((anchorIndex + offset + count) % count);
     }
 
@@ -508,6 +510,13 @@ function restoreGameState() {
         }
         if (Number.isFinite(state.waveRotationCount)) waveRotationCount = state.waveRotationCount;
         if (Number.isFinite(state.nextExpansionWaveTurn)) nextExpansionWaveTurn = state.nextExpansionWaveTurn;
+        // Starý uložený výběžek z režimu "po 1 000 tazích" nesmí pokračovat
+        // v území menším než 1 000 km².
+        if (calculatePolygonArea(polygonPoints) < EXPANSION_WAVE_START_AREA_KM2) {
+            expansionWave = null;
+            waveRotationCount = 0;
+            nextExpansionWaveTurn = 0;
+        }
         console.log("💾 Obnoven stav hry, tah:", turn, "index:", currentIndex);
     } catch (error) {
         console.warn("Uložený stav hry se nepodařilo obnovit; začínám s výchozím stavem:", error);
@@ -735,7 +744,14 @@ function getDirectionalGrowthMultiplier(angleDegrees, balanced) {
 function expandPolygon() {
     turn++;
 
-    if (!expansionWave && turn >= nextExpansionWaveTurn) {
+    const currentAreaKm2 = calculatePolygonArea(polygonPoints);
+    if (currentAreaKm2 < EXPANSION_WAVE_START_AREA_KM2) {
+        // Pod prahem 1 000 km² běží pouze klidná běžná expanze.
+        expansionWave = null;
+        waveRotationCount = 0;
+        nextExpansionWaveTurn = 0;
+        updateExpansionWaveHighlight();
+    } else if (!expansionWave && turn >= nextExpansionWaveTurn) {
         startExpansionWave(projectPolygon(polygonPoints).points);
     }
 
@@ -788,9 +804,8 @@ function expandPolygon() {
     const localNoise=previousNoise*0.82+noiseTarget*0.18;
     localGrowthNoise[key]=localNoise;
 
-    // Od 1 000 km² zvyšujeme základní krok na 200–250 m; ostatní násobitele zůstávají zachované.
-    const currentAreaKm2 = calculatePolygonArea(polygonPoints);
-    const baseStep = currentAreaKm2 >= 1000
+    // Teprve od 1 000 km² se zrychlí i základní krok celé expanze.
+    const baseStep = currentAreaKm2 >= EXPANSION_WAVE_START_AREA_KM2
         ? 200 + Math.random() * 50
         : 45 + Math.random() * 10;
     const pulse=Math.random()<0.07?(1.12+Math.random()*0.18):1;
