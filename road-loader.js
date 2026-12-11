@@ -15,6 +15,9 @@
     const LIAZ_SPEED_MPS = 60 / 3.6;
     const LIAZ_REPAIR_DURATION_MS = 8000;
     const LIAZ_REPAIR_COST_PER_200M = 40;
+    const FINISHER_SPEED_MPS = 18 / 3.6;
+    const FINISHER_WORK_DURATION_MS = 45000;
+    const FINISHER_COST_PER_200M = 350;
     const SCAN_INTERVAL_MS = 12000;
     const REQUEST_GAP_MS = 10000;
     const MAX_NEW_TILES_PER_SCAN = 8;
@@ -62,6 +65,10 @@
     const liazBusy = new Set();
     const liazTimers = new Map();
     const liazPositions = new Map();
+    const finisherMarkers = new Map();
+    const finisherBusy = new Set();
+    const finisherTimers = new Map();
+    const finisherPositions = new Map();
     const claimedSegments = new Set();
 
     const statusNode = document.createElement("div");
@@ -547,6 +554,65 @@
         };
     }
 
+
+    function findNearestOrangeJob(startNode, directionOrigin = null, preferredBearing = null) {
+        const distances = new Map([[startNode.key, 0]]);
+        const previous = new Map();
+        const pending = new Set([startNode.key]);
+        while (pending.size) {
+            let current = null, bestDistance = Infinity;
+            for (const key of pending) {
+                const value = distances.get(key);
+                if (value < bestDistance) { bestDistance = value; current = key; }
+            }
+            if (current === null) break;
+            pending.delete(current);
+            for (const edge of roadGraph.get(current).edges) {
+                const candidate = bestDistance + edge.length;
+                if (candidate < (distances.get(edge.to) ?? Infinity)) {
+                    distances.set(edge.to, candidate);
+                    previous.set(edge.to, current);
+                    pending.add(edge.to);
+                }
+            }
+        }
+
+        let best = null;
+        for (const segment of segmentObjects.values()) {
+            if ((segmentStates.get(segment.id) || "red") !== "orange" || claimedSegments.has(segment.id)) continue;
+            for (const point of segment.coordinates) {
+                const key = graphNodeKey(point);
+                const distance = distances.get(key);
+                if (distance === undefined) continue;
+                let score = distance;
+                if (directionOrigin && preferredBearing !== null) {
+                    const bearing = bearingDegrees(directionOrigin, roadGraph.get(key).point);
+                    const angle = angularDifference(bearing, preferredBearing);
+                    // Soft directional preference: separate fleets when possible,
+                    // but keep reachable roads eligible if the preferred sector is empty.
+                    score += 3000 * (angle / 180);
+                }
+                if (best && score >= best.score) continue;
+                best = { segment, targetKey: key, distance, score };
+            }
+        }
+        if (!best) return null;
+        const keys = [];
+        let cursor = best.targetKey;
+        while (cursor) {
+            keys.push(cursor);
+            if (cursor === startNode.key) break;
+            cursor = previous.get(cursor);
+        }
+        if (keys[keys.length - 1] !== startNode.key) return null;
+        keys.reverse();
+        return {
+            segment: best.segment,
+            target: roadGraph.get(best.targetKey),
+            path: { keys, distance: best.distance, coordinates: keys.map(key => roadGraph.get(key).point) }
+        };
+    }
+
     function repairCost(segment) {
         return Math.max(1, Math.ceil(segment.lengthM / SEGMENT_LENGTH_M * REPAIR_COST_PER_200M));
     }
@@ -744,6 +810,53 @@
         }
     }
 
+
+    function renderFinisherMarker(point, vehicleId) {
+        const icon = L.divIcon({ className: "maintenance-finisher-marker", html: '<div style="font-size:27px;line-height:30px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚜</div>', iconSize: [32,32], iconAnchor: [16,16] });
+        let marker = finisherMarkers.get(vehicleId);
+        if (!marker) { marker = L.marker([point[1],point[0]],{icon,interactive:false,zIndexOffset:1002}).addTo(map); finisherMarkers.set(vehicleId,marker); }
+        else marker.setLatLng([point[1],point[0]]);
+    }
+    async function animateFinisherAlong(path, vehicleId) {
+        const coords=path.coordinates; if(!coords||coords.length<2)return;
+        for(let i=1;i<coords.length;i++){
+            const from=coords[i-1],to=coords[i],duration=Math.max(180,haversine(from,to)/FINISHER_SPEED_MPS*1000),started=performance.now();
+            await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration);renderFinisherMarker([from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],vehicleId);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
+        }
+    }
+    function getDeployedFinisherIds() {
+        try { const state=JSON.parse(localStorage.getItem("worldBaseState")||"null"); return state&&Array.isArray(state.finisherVehicles)?state.finisherVehicles.filter(v=>v&&v.deployed).map(v=>String(v.id)):[]; }
+        catch(_){return [];}
+    }
+    async function finisherCycle(vehicleId) {
+        if(finisherBusy.has(vehicleId)||!getDeployedFinisherIds().includes(vehicleId)||!baseState||!Array.isArray(baseState.coordinates)||roadGraph.size===0)return;
+        finisherBusy.add(vehicleId);let claimedId=null;
+        try{
+            const base=nearestGraphNode(baseState.coordinates);if(!base)return;
+            const position=finisherPositions.get(vehicleId)||null,origin=position?nearestGraphNode(position):base;if(!origin)return;
+            const job=findNearestOrangeJob(origin.node);
+            if(!job){
+                if(position){const home=shortestPath(origin.node.key,base.node.key);if(home)await animateFinisherAlong(home,vehicleId);finisherPositions.delete(vehicleId);const marker=finisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);finisherMarkers.delete(vehicleId);}}
+                return;
+            }
+            if(claimedSegments.has(job.segment.id))return;
+            claimedSegments.add(job.segment.id);claimedId=job.segment.id;renderFinisherMarker(origin.node.point,vehicleId);
+            await animateFinisherAlong(job.path,vehicleId);
+            finisherPositions.set(vehicleId,[job.target.point[1],job.target.point[0]]);
+            const cost=Math.max(1,Math.ceil(job.segment.lengthM/SEGMENT_LENGTH_M*FINISHER_COST_PER_200M));
+            const wallet=typeof window.getWorldWalletBalance==="function"?window.getWorldWalletBalance():0;
+            if(wallet+1e-8<cost||typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(cost)){console.info("Finišer čeká na finance; potřebuje "+cost+" Kč.");return;}
+            await new Promise(resolve=>setTimeout(resolve,FINISHER_WORK_DURATION_MS));
+            await saveSegmentState(job.segment.id,"green");redrawRoads();
+        }catch(error){console.warn("Práce finišeru "+vehicleId+" selhala:",error);}
+        finally{if(claimedId)claimedSegments.delete(claimedId);finisherBusy.delete(vehicleId);}
+    }
+    function startFinisherAutomation() {
+        const activeIds=new Set(getDeployedFinisherIds());
+        for(const [id,timer] of finisherTimers){if(!activeIds.has(id)){clearInterval(timer);finisherTimers.delete(id);const marker=finisherMarkers.get(id);if(marker){map.removeLayer(marker);finisherMarkers.delete(id);}finisherPositions.delete(id);}}
+        for(const id of activeIds){if(finisherTimers.has(id))continue;finisherTimers.set(id,setInterval(()=>finisherCycle(id),VEHICLE_POLL_MS));finisherCycle(id);}
+    }
+
     function updateStatus(message, warning) {
         statusNode.style.color = warning ? "#9a4d16" : "#365b36";
         statusNode.textContent = message;
@@ -845,6 +958,8 @@
             startMaintenanceAutomation();
             startLiazAutomation();
             setInterval(startLiazAutomation, VEHICLE_POLL_MS);
+            startFinisherAutomation();
+            setInterval(startFinisherAutomation, VEHICLE_POLL_MS);
             scanPolygon();
             setInterval(scanPolygon, SCAN_INTERVAL_MS);
             map.on("moveend", scanPolygon);
