@@ -795,7 +795,7 @@ map.on("click", function(event) {
         alert("Základna musí být umístěna uvnitř tvého polygonu.");
         return;
     }
-    baseState = { id: "garage-start", garageId: "garage-start", coordinates: point, createdAt: Date.now(), vehicle: "multicar", vehicleCount: 1, garageLevel: 1, garageCapacity: 1 };
+    baseState = { id: "garage-start", garageId: "garage-start", coordinates: point, createdAt: Date.now(), vehicle: "multicar", vehicleCount: 1, garageLevel: 1, garageCapacity: 1, liazVehicles: [], finisherVehicles: [], modernFinisherVehicles: [] };
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState();
     awaitingBasePlacement = false;
