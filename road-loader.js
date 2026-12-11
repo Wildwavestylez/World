@@ -18,6 +18,9 @@
     const FINISHER_SPEED_MPS = 18 / 3.6;
     const FINISHER_WORK_DURATION_MS = 45000;
     const FINISHER_COST_PER_200M = 350;
+    const MODERN_FINISHER_SPEED_MPS = 30 / 3.6;
+    const MODERN_FINISHER_WORK_DURATION_MS = 30000;
+    const MODERN_FINISHER_COST_PER_200M = 300;
     const SCAN_INTERVAL_MS = 12000;
     const REQUEST_GAP_MS = 10000;
     const MAX_NEW_TILES_PER_SCAN = 8;
@@ -857,6 +860,52 @@
         for(const id of activeIds){if(finisherTimers.has(id))continue;finisherTimers.set(id,setInterval(()=>finisherCycle(id),VEHICLE_POLL_MS));finisherCycle(id);}
     }
 
+    function renderModernFinisherMarker(point, vehicleId) {
+        const icon = L.divIcon({ className: "maintenance-modern-finisher-marker", html: '<div style="font-size:27px;line-height:30px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚜</div>', iconSize: [32,32], iconAnchor: [16,16] });
+        let marker = modernFinisherMarkers.get(vehicleId);
+        if (!marker) { marker = L.marker([point[1],point[0]],{icon,interactive:false,zIndexOffset:1002}).addTo(map); modernFinisherMarkers.set(vehicleId,marker); }
+        else marker.setLatLng([point[1],point[0]]);
+    }
+    async function animateModernFinisherAlong(path, vehicleId) {
+        const coords=path.coordinates; if(!coords||coords.length<2)return;
+        for(let i=1;i<coords.length;i++){
+            const from=coords[i-1],to=coords[i],duration=Math.max(180,haversine(from,to)/MODERN_FINISHER_SPEED_MPS*1000),started=performance.now();
+            await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration);renderModernFinisherMarker([from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],vehicleId);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
+        }
+    }
+    function getDeployedModernFinisherIds() {
+        try { const state=JSON.parse(localStorage.getItem("worldBaseState")||"null"); return state&&Array.isArray(state.modernFinisherVehicles)?state.modernFinisherVehicles.filter(v=>v&&v.deployed).map(v=>String(v.id)):[]; }
+        catch(_){return [];}
+    }
+    async function modernFinisherCycle(vehicleId) {
+        if(modernFinisherBusy.has(vehicleId)||!getDeployedModernFinisherIds().includes(vehicleId)||!baseState||!Array.isArray(baseState.coordinates)||roadGraph.size===0)return;
+        modernFinisherBusy.add(vehicleId);let claimedId=null;
+        try{
+            const base=nearestGraphNode(baseState.coordinates);if(!base)return;
+            const position=modernFinisherPositions.get(vehicleId)||null,origin=position?nearestGraphNode(position):base;if(!origin)return;
+            const job=findNearestOrangeJob(origin.node);
+            if(!job){
+                if(position){const home=shortestPath(origin.node.key,base.node.key);if(home)await animateModernFinisherAlong(home,vehicleId);modernFinisherPositions.delete(vehicleId);const marker=modernFinisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(vehicleId);}}
+                return;
+            }
+            if(claimedSegments.has(job.segment.id))return;
+            claimedSegments.add(job.segment.id);claimedId=job.segment.id;renderModernFinisherMarker(origin.node.point,vehicleId);
+            await animateModernFinisherAlong(job.path,vehicleId);
+            modernFinisherPositions.set(vehicleId,[job.target.point[1],job.target.point[0]]);
+            const cost=Math.max(1,Math.ceil(job.segment.lengthM/SEGMENT_LENGTH_M*MODERN_FINISHER_COST_PER_200M));
+            const wallet=typeof window.getWorldWalletBalance==="function"?window.getWorldWalletBalance():0;
+            if(wallet+1e-8<cost||typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(cost)){console.info("Finišer čeká na finance; potřebuje "+cost+" Kč.");return;}
+            await new Promise(resolve=>setTimeout(resolve,MODERN_FINISHER_WORK_DURATION_MS));
+            await saveSegmentState(job.segment.id,"green");redrawRoads();
+        }catch(error){console.warn("Práce finišeru "+vehicleId+" selhala:",error);}
+        finally{if(claimedId)claimedSegments.delete(claimedId);modernFinisherBusy.delete(vehicleId);}
+    }
+    function startModernFinisherAutomation() {
+        const activeIds=new Set(getDeployedModernFinisherIds());
+        for(const [id,timer] of modernFinisherTimers){if(!activeIds.has(id)){clearInterval(timer);modernFinisherTimers.delete(id);const marker=modernFinisherMarkers.get(id);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(id);}modernFinisherPositions.delete(id);}}
+        for(const id of activeIds){if(modernFinisherTimers.has(id))continue;modernFinisherTimers.set(id,setInterval(()=>modernFinisherCycle(id),VEHICLE_POLL_MS));modernFinisherCycle(id);}
+    }
+
     function updateStatus(message, warning) {
         statusNode.style.color = warning ? "#9a4d16" : "#365b36";
         statusNode.textContent = message;
@@ -960,6 +1009,8 @@
             setInterval(startLiazAutomation, VEHICLE_POLL_MS);
             startFinisherAutomation();
             setInterval(startFinisherAutomation, VEHICLE_POLL_MS);
+            startModernFinisherAutomation();
+            setInterval(startModernFinisherAutomation, VEHICLE_POLL_MS);
             scanPolygon();
             setInterval(scanPolygon, SCAN_INTERVAL_MS);
             map.on("moveend", scanPolygon);
