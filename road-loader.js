@@ -58,10 +58,10 @@
     let vehicleTimer = null;
     let vehiclePosition = null;
     let vehicleStatusText = "Čeká na základnu.";
-    let liazMarker = null;
-    let liazBusy = false;
-    let liazTimer = null;
-    let liazPosition = null;
+    const liazMarkers = new Map();
+    const liazBusy = new Set();
+    const liazTimers = new Map();
+    const liazPositions = new Map();
     const claimedSegments = new Set();
 
     const statusNode = document.createElement("div");
@@ -600,20 +600,20 @@
         maintenanceCycle();
     }
 
-    function renderLiazMarker(point) {
+    function renderLiazMarker(point, vehicleId) {
         const icon = L.divIcon({
             className: "maintenance-liaz-marker",
             html: '<div style="font-size:27px;line-height:30px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff;transform:none">🚛</div>',
             iconSize: [32, 32], iconAnchor: [16, 16]
         });
-        if (!liazMarker) {
-            liazMarker = L.marker([point[1], point[0]], { icon, interactive: false, zIndexOffset: 1001 }).addTo(map);
-        } else {
-            liazMarker.setLatLng([point[1], point[0]]);
-        }
+        let marker = liazMarkers.get(vehicleId);
+        if (!marker) {
+            marker = L.marker([point[1], point[0]], { icon, interactive: false, zIndexOffset: 1001 }).addTo(map);
+            liazMarkers.set(vehicleId, marker);
+        } else marker.setLatLng([point[1], point[0]]);
     }
 
-    async function animateLiazAlong(path) {
+    async function animateLiazAlong(path, vehicleId) {
         const coords = path.coordinates;
         if (!coords || coords.length < 2) return;
         for (let i = 1; i < coords.length; i++) {
@@ -623,7 +623,7 @@
             await new Promise(resolve => {
                 function frame(now) {
                     const t = Math.min(1, (now - started) / duration);
-                    renderLiazMarker([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+                    renderLiazMarker([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], vehicleId);
                     if (t < 1) requestAnimationFrame(frame);
                     else resolve();
                 }
@@ -632,71 +632,88 @@
         }
     }
 
-    function isLiazDeployed() {
+    function getDeployedLiazIds() {
         try {
             const state = JSON.parse(localStorage.getItem("worldBaseState") || "null");
-            return !!(state && state.liazOwned && state.liazDeployed);
-        } catch (_) { return false; }
+            if (!state) return [];
+            if (Array.isArray(state.liazVehicles)) return state.liazVehicles.filter(v => v && v.deployed).map(v => String(v.id));
+            return state.liazOwned && state.liazDeployed ? ["vehicle-liaz-1"] : [];
+        } catch (_) { return []; }
     }
 
-    function updateLiazPanel(status, task) {
+    function updateLiazPanel(vehicleId, status, task) {
         const node = document.getElementById("liazStatus");
         const taskNode = document.getElementById("liazTask");
-        if (node) node.textContent = "🚛 LIAZ: " + status;
+        if (node) node.textContent = "🚛 " + vehicleId + ": " + status;
         if (taskNode) taskNode.textContent = task || "";
     }
 
-    async function liazCycle() {
-        if (liazBusy || !isLiazDeployed() || !baseState || !Array.isArray(baseState.coordinates) || roadGraph.size === 0) return;
-        liazBusy = true;
+    async function liazCycle(vehicleId) {
+        if (liazBusy.has(vehicleId) || !getDeployedLiazIds().includes(vehicleId) ||
+            !baseState || !Array.isArray(baseState.coordinates) || roadGraph.size === 0) return;
+        liazBusy.add(vehicleId);
         let claimedId = null;
         try {
             const base = nearestGraphNode(baseState.coordinates);
-            if (!base) { updateLiazPanel("čeká", "V okolí základny zatím není silniční síť."); return; }
-            const origin = liazPosition ? nearestGraphNode(liazPosition) : base;
+            if (!base) { updateLiazPanel(vehicleId, "čeká", "V okolí základny zatím není silniční síť."); return; }
+            const position = liazPositions.get(vehicleId) || null;
+            const origin = position ? nearestGraphNode(position) : base;
             if (!origin) return;
             const job = findNearestRedJob(origin.node);
             if (!job) {
-                if (liazPosition) {
+                if (position) {
                     const home = shortestPath(origin.node.key, base.node.key);
-                    if (home) await animateLiazAlong(home);
-                    liazPosition = null;
-                    if (liazMarker) { map.removeLayer(liazMarker); liazMarker = null; }
+                    if (home) await animateLiazAlong(home, vehicleId);
+                    liazPositions.delete(vehicleId);
+                    const marker = liazMarkers.get(vehicleId);
+                    if (marker) { map.removeLayer(marker); liazMarkers.delete(vehicleId); }
                 }
-                updateLiazPanel("v základně", "V dostupné síti není žádný volný červený úsek.");
+                updateLiazPanel(vehicleId, "v základně", "V dostupné síti není žádný volný červený úsek.");
                 return;
             }
             if (claimedSegments.has(job.segment.id)) return;
             claimedSegments.add(job.segment.id);
             claimedId = job.segment.id;
-            renderLiazMarker(origin.node.point);
-            updateLiazPanel("na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
-            await animateLiazAlong(job.path);
-            liazPosition = [job.target.point[1], job.target.point[0]];
+            renderLiazMarker(origin.node.point, vehicleId);
+            updateLiazPanel(vehicleId, "na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
+            await animateLiazAlong(job.path, vehicleId);
+            liazPositions.set(vehicleId, [job.target.point[1], job.target.point[0]]);
             const cost = Math.max(1, Math.ceil(job.segment.lengthM / SEGMENT_LENGTH_M * LIAZ_REPAIR_COST_PER_200M));
             const wallet = typeof window.getWorldWalletBalance === "function" ? window.getWorldWalletBalance() : 0;
             if (wallet + 1e-8 < cost || typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(cost)) {
-                updateLiazPanel("bez práce – nedostatek peněz", "Oprava stojí " + cost.toFixed(2) + " Kč.");
+                updateLiazPanel(vehicleId, "bez práce – nedostatek peněz", "Oprava stojí " + cost.toFixed(2) + " Kč.");
                 return;
             }
-            updateLiazPanel("opravuje silnici", "Provizorní oprava úseku " + Math.round(job.segment.lengthM) + " m · " + cost.toFixed(2) + " Kč.");
+            updateLiazPanel(vehicleId, "opravuje silnici", "Provizorní oprava úseku " + Math.round(job.segment.lengthM) + " m · " + cost.toFixed(2) + " Kč.");
             await new Promise(resolve => setTimeout(resolve, LIAZ_REPAIR_DURATION_MS));
             await saveSegmentState(job.segment.id, "orange");
             redrawRoads();
-            updateLiazPanel("hotovo", "Úsek změněn na oranžový. Hledám další práci.");
+            updateLiazPanel(vehicleId, "hotovo", "Úsek změněn na oranžový. Hledám další práci.");
         } catch (error) {
-            console.warn("Údržba LIAZ selhala:", error);
-            updateLiazPanel("čeká", "Navigační chyba: " + (error.message || "neznámá chyba"));
+            console.warn("Údržba " + vehicleId + " selhala:", error);
+            updateLiazPanel(vehicleId, "čeká", "Navigační chyba: " + (error.message || "neznámá chyba"));
         } finally {
             if (claimedId) claimedSegments.delete(claimedId);
-            liazBusy = false;
+            liazBusy.delete(vehicleId);
         }
     }
 
     function startLiazAutomation() {
-        if (liazTimer) clearInterval(liazTimer);
-        liazTimer = setInterval(liazCycle, VEHICLE_POLL_MS);
-        liazCycle();
+        const activeIds = new Set(getDeployedLiazIds());
+        for (const [id, timer] of liazTimers) {
+            if (!activeIds.has(id)) {
+                clearInterval(timer);
+                liazTimers.delete(id);
+                const marker = liazMarkers.get(id);
+                if (marker) { map.removeLayer(marker); liazMarkers.delete(id); }
+                liazPositions.delete(id);
+            }
+        }
+        for (const id of activeIds) {
+            if (liazTimers.has(id)) continue;
+            liazTimers.set(id, setInterval(() => liazCycle(id), VEHICLE_POLL_MS));
+            liazCycle(id);
+        }
     }
 
     function updateStatus(message, warning) {
@@ -799,6 +816,7 @@
                 "Nová data se doplňují podle růstu území.", false);
             startMaintenanceAutomation();
             startLiazAutomation();
+            setInterval(startLiazAutomation, VEHICLE_POLL_MS);
             scanPolygon();
             setInterval(scanPolygon, SCAN_INTERVAL_MS);
             map.on("moveend", scanPolygon);
