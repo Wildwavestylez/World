@@ -1003,6 +1003,8 @@ function expandPolygon() {
     if(polygonPoints.length<4) return;
     const {cosLat,points:original}=projectPolygon(polygonPoints);
     const n=original.length;
+    // Count the completed pass against the boundary before this turn changes its vertex count.
+    const completedBoundaryPass = currentIndex === n - 1;
     const oldArea=polygonSignedArea(original);
     const orientation=oldArea>=0?1:-1;
     const center={x:original.reduce((s,p)=>s+p.x,0)/n,
@@ -1073,6 +1075,8 @@ function expandPolygon() {
             const newStart=trimmed.findIndex(p=>p.x===startPoint.x && p.y===startPoint.y);
             currentIndex=(Math.max(0,newStart)+1)%trimmed.length;
             console.log("✂️ Camcour lokálně ustřižen; odstraněno",n-trimmed.length,"vrcholů.");
+            // Persist the turn and adjusted wave anchor; a cut is not a completed orbit.
+            saveGameState();
             return;
         }
     }
@@ -1115,8 +1119,8 @@ function expandPolygon() {
     }
     currentIndex=(index+1)%polygonPoints.length;
 
-    // Každý úplný průchod aktuální hranice je jedna otočka vlny.
-    if (expansionWave && currentIndex <= index) {
+    // Count a full pass using the original boundary, even when this turn split edges.
+    if (expansionWave && completedBoundaryPass) {
         waveRotationCount++;
         if (waveRotationCount >= EXPANSION_WAVE_ROTATIONS) {
             expansionWave = null;
