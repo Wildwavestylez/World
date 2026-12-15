@@ -575,9 +575,12 @@ function restoreGameState() {
         }
         if (Number.isFinite(state.waveRotationCount)) waveRotationCount = state.waveRotationCount;
         if (Number.isFinite(state.nextExpansionWaveTurn)) nextExpansionWaveTurn = state.nextExpansionWaveTurn;
-        // Starý uložený výběžek z režimu "po 1 000 tazích" nesmí pokračovat
-        // v území menším než 1 000 km².
-        if (calculatePolygonArea(polygonPoints) < EXPANSION_WAVE_START_AREA_KM2) {
+        // Pod 1 000 km² je od 1 000. tahu platná malá vlna.
+        // Starý stav mažeme pouze tehdy, pokud vznikl před jejím povoleným startem.
+        if (
+            calculatePolygonArea(polygonPoints) < EXPANSION_WAVE_START_AREA_KM2 &&
+            turn < EXPANSION_WAVE_START_TURN
+        ) {
             expansionWave = null;
             waveRotationCount = 0;
             nextExpansionWaveTurn = 0;
