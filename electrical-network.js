@@ -91,12 +91,14 @@
 
   function inheritedWear(id, kind) {
     const value = roll(kind + ":" + id);
-    const conditionRoll = roll("condition:" + kind + ":" + id);
+    const conditionRoll = roll("condition-v3:" + kind + ":" + id);
     let conditionPercent;
-    if (conditionRoll < 0.20) conditionPercent = 75 + Math.floor(conditionRoll / 0.20 * 26);
-    else if (conditionRoll < 0.50) conditionPercent = 50 + Math.floor((conditionRoll - 0.20) / 0.30 * 25);
-    else if (conditionRoll < 0.82) conditionPercent = 25 + Math.floor((conditionRoll - 0.50) / 0.32 * 25);
-    else conditionPercent = Math.floor((conditionRoll - 0.82) / 0.18 * 25);
+    // Most inherited faults need one spare part; the two other repair classes
+    // are deliberately uncommon. A minority of assets remain fully functional.
+    if (conditionRoll < 0.15) conditionPercent = 75 + Math.floor(conditionRoll / 0.15 * 26);
+    else if (conditionRoll < 0.30) conditionPercent = 50 + Math.floor((conditionRoll - 0.15) / 0.15 * 25);
+    else if (conditionRoll < 0.95) conditionPercent = 25 + Math.floor((conditionRoll - 0.30) / 0.65 * 25);
+    else conditionPercent = Math.floor((conditionRoll - 0.95) / 0.05 * 25);
     conditionPercent = Math.max(0, Math.min(100, conditionPercent));
     return {
       yearsWithoutMaintenance: 20 + Math.floor(value * 11),
@@ -114,7 +116,7 @@
         id, settlementId: item.id, name: item.name,
         loadPercent: estimateLoad(item),
         ...wear,
-        status: "degraded", maintenanceHistory: [], inheritedWearApplied: true, wearModelVersion: 2,
+        status: "degraded", maintenanceHistory: [], inheritedWearApplied: true, wearModelVersion: 3,
         createdAt: Date.now(), updatedAt: Date.now()
       };
       await putMeta(record);
@@ -125,9 +127,11 @@
         record = { ...record, name: item.name, loadPercent };
         changed = true;
       }
-      if ((!record.wearModelVersion || record.wearModelVersion < 2) &&
-          !record.maintenanceHistory?.length && !record.lastRepairAt) {
-        record = { ...record, ...inheritedWear(item.id, "transformer"), status: "degraded", inheritedWearApplied: true, wearModelVersion: 2 };
+      if ((!record.wearModelVersion || record.wearModelVersion < 3)) {
+        if (!record.maintenanceHistory?.length && !record.lastRepairAt) {
+          record = { ...record, ...inheritedWear(item.id, "transformer"), status: "degraded", inheritedWearApplied: true };
+        }
+        record.wearModelVersion = 3;
         changed = true;
       }
       if (changed) { record.updatedAt = Date.now(); await putMeta(record); }
@@ -317,9 +321,9 @@
     for (const edge of edges.values()) {
       const a = byId.get(edge.fromId), b = byId.get(edge.toId);
       if (!a || !b) continue;
-      if (!edge.wearModelVersion || edge.wearModelVersion < 2) {
+      if (!edge.wearModelVersion || edge.wearModelVersion < 3) {
         if (!edge.lastRepairAt && edge.fault?.status !== "repaired") Object.assign(edge, inheritedWear(edge.id, "line"));
-        edge.wearModelVersion = 2;
+        edge.wearModelVersion = 3;
         edge.inheritedWearApplied = true;
         await put(edge);
       } else {
