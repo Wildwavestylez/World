@@ -1132,6 +1132,10 @@ function expandPolygon() {
             console.log("🌊 Expanzní vlna dokončena; připravuji další bod.");
         }
     }
+    // Sídla objevujeme postupně podle postupu hranice, ne načtením celé oblasti naráz.
+    if (turn % 15 === 0 && window.WorldSettlements) {
+        window.WorldSettlements.scanExpansionPoint(polygonPoints[currentIndex], polygonPoints, map);
+    }
     // Ukládáme po každém tahu, i když se vrchol v tomto tahu nepodařilo posunout.
     saveGameState();
 }
@@ -1396,6 +1400,14 @@ function clearLocalStorage() {
 
 
     </script>
+<script src="./settlements.js?v=20261215-1"></script>
+<script>
+    window.addEventListener("load", () => {
+        setTimeout(() => {
+            if (window.WorldSettlements) window.WorldSettlements.refresh(polygonPoints, map);
+        }, 1200);
+    }, { once: true });
+</script>
 <script src="./road-loader.js?v=20261211-1"></script>
 </body>
 </html>
