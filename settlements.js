@@ -150,7 +150,7 @@
         const record = network && typeof network.getTransformerState === "function"
             ? network.getTransformerState(item.id) : null;
         if (!record) return "Čeká na evidenci";
-        return record.conditionPercent + " % · zatím bez simulovaného opotřebení";
+        return record.conditionPercent + " % · " + record.yearsWithoutMaintenance + " let bez údržby";
     }
 
     function transformerLoadLabel(item) {
