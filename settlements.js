@@ -1,0 +1,277 @@
+/* WORLD SETTLEMENTS
+ * Discovers OSM settlements near the expanding boundary, but only displays
+ * them after their mapped center is inside the player's territory.
+ * OSM facts and game-state placeholders are kept separate.
+ */
+(() => {
+    "use strict";
+
+    const DB_NAME = "world-settlements";
+    const DB_VERSION = 1;
+    const STORE_SETTLEMENTS = "settlements";
+    const STORE_SCANNED = "scannedTiles";
+    const SEARCH_RADIUS_M = 1800;
+    const TILE_SIZE = 0.02;
+    const MIN_REQUEST_GAP_MS = 15000;
+    const OVERPASS_ENDPOINTS = [
+        "https://overpass.private.coffee/api/interpreter",
+        "https://maps.vk.com/osm/tools/overpass/api/interpreter",
+        "https://overpass-api.de/api/interpreter"
+    ];
+
+    const markers = new Map();
+    const knownSettlements = new Map();
+    const scannedTiles = new Set();
+    const pendingTiles = new Map();
+    let dbPromise = null;
+    let workerRunning = false;
+    let lastRequestAt = 0;
+    let statusNode = null;
+
+    function getStatusNode() {
+        if (statusNode) return statusNode;
+        statusNode = document.createElement("div");
+        statusNode.id = "settlementStatus";
+        statusNode.style.cssText = "margin-top:6px;font-size:12px;color:#536273";
+        statusNode.textContent = "Obce: připravuji databázi sídel…";
+        const info = document.getElementById("info");
+        if (info) info.appendChild(statusNode);
+        return statusNode;
+    }
+
+    function setStatus(message, isError = false) {
+        const node = getStatusNode();
+        node.textContent = message;
+        node.style.color = isError ? "#a33" : "#536273";
+    }
+
+    function openDb() {
+        if (dbPromise) return dbPromise;
+        dbPromise = new Promise((resolve, reject) => {
+            if (!("indexedDB" in window)) {
+                reject(new Error("IndexedDB není dostupná."));
+                return;
+            }
+            const request = indexedDB.open(DB_NAME, DB_VERSION);
+            request.onupgradeneeded = () => {
+                const db = request.result;
+                if (!db.objectStoreNames.contains(STORE_SETTLEMENTS)) {
+                    db.createObjectStore(STORE_SETTLEMENTS, { keyPath: "id" });
+                }
+                if (!db.objectStoreNames.contains(STORE_SCANNED)) {
+                    db.createObjectStore(STORE_SCANNED, { keyPath: "id" });
+                }
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error || new Error("Databázi sídel nelze otevřít."));
+        });
+        return dbPromise;
+    }
+
+    async function readAll(storeName) {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(storeName, "readonly");
+            const request = tx.objectStore(storeName).getAll();
+            request.onsuccess = () => resolve(request.result || []);
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    async function putMany(storeName, records) {
+        if (!records.length) return;
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(storeName, "readwrite");
+            const store = tx.objectStore(storeName);
+            records.forEach(record => store.put(record));
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error || new Error("Uložení sídel selhalo."));
+            tx.onabort = () => reject(tx.error || new Error("Uložení sídel bylo přerušeno."));
+        });
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? "").replace(/[&<>"']/g, char => ({
+            "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        })[char]);
+    }
+
+    function settlementType(tags) {
+        const place = tags.place || "settlement";
+        return ({
+            city: "Velké město",
+            town: "Město",
+            village: "Vesnice",
+            hamlet: "Osada",
+            isolated_dwelling: "Samota",
+            locality: "Místní část"
+        })[place] || "Sídlo";
+    }
+
+    function markerIcon(place) {
+        const symbol = place === "city" ? "🏙️" :
+            place === "town" ? "🏢" :
+            place === "hamlet" || place === "isolated_dwelling" ? "🏡" : "🏘️";
+        return L.divIcon({
+            className: "world-settlement-marker",
+            html: '<div style="width:34px;height:34px;border:2px solid #fff;border-radius:50%;background:#245b8f;box-shadow:0 2px 7px #0006;display:flex;align-items:center;justify-content:center;font-size:19px">' + symbol + '</div>',
+            iconSize: [38, 38],
+            iconAnchor: [19, 19]
+        });
+    }
+
+    function popupHtml(item) {
+        const population = item.population
+            ? Number(item.population).toLocaleString("cs-CZ")
+            : "Nezjištěno";
+        return '<div style="min-width:220px;font-family:Arial,sans-serif">' +
+            '<div style="font-size:19px;font-weight:700;margin-bottom:3px">🏘️ ' + escapeHtml(item.name) + '</div>' +
+            '<div style="color:#66717d;font-size:12px;margin-bottom:10px">' + escapeHtml(settlementType(item.tags)) + '</div>' +
+            '<div style="font-size:13px;line-height:1.65">' +
+            '<b>Obyvatelé:</b> ' + population + '<br>' +
+            '<b>Silnice:</b> Herní stav se připravuje<br>' +
+            '<b>Elektřina:</b> Zatím neevidováno<br>' +
+            '<b>Mobilní signál:</b> Zatím neevidováno<br>' +
+            '<b>Nezaměstnanost:</b> Simulace se připravuje' +
+            '</div><div style="margin-top:9px;padding-top:7px;border-top:1px solid #ddd;color:#78838e;font-size:10px">WORLD SETTLEMENTS · OSM ID ' +
+            escapeHtml(item.id) + '</div></div>';
+    }
+
+    function isInsideTerritory(item) {
+        return Array.isArray(window.polygonPoints) &&
+            window.polygonPoints.length >= 3 &&
+            typeof window.isPointInPolygon === "function" &&
+            window.isPointInPolygon([item.lat, item.lon], window.polygonPoints);
+    }
+
+    function showSettlement(item) {
+        if (!window.map || markers.has(item.id) || !isInsideTerritory(item)) return;
+        const marker = L.marker([item.lat, item.lon], {
+            icon: markerIcon(item.tags.place),
+            keyboard: true,
+            title: item.name
+        }).bindPopup(popupHtml(item), { maxWidth: 300 });
+        marker.addTo(window.map);
+        markers.set(item.id, marker);
+    }
+
+    function refreshVisibleMarkers() {
+        for (const item of knownSettlements.values()) showSettlement(item);
+        setStatus("Obce: " + markers.size.toLocaleString("cs-CZ") +
+            " objevených sídel v území · data uložena v tomto zařízení.");
+    }
+
+    function tileId(lat, lon) {
+        return Math.floor(lat / TILE_SIZE) + ":" + Math.floor(lon / TILE_SIZE);
+    }
+
+    function enqueueAround(lat, lon) {
+        const id = tileId(lat, lon);
+        if (scannedTiles.has(id) || pendingTiles.has(id)) return;
+        pendingTiles.set(id, { id, lat, lon });
+        processQueue();
+    }
+
+    async function queryOverpass(lat, lon) {
+        const around = 'around:' + SEARCH_RADIUS_M + ',' + lat.toFixed(5) + ',' + lon.toFixed(5);
+        const query = '[out:json][timeout:25];(node(' + around + ')[place~"^(city|town|village|hamlet|isolated_dwelling|locality)$"];way(' + around + ')[place~"^(city|town|village|hamlet|isolated_dwelling|locality)$"];relation(' + around + ')[place~"^(city|town|village|hamlet|isolated_dwelling|locality)$"];);out center tags;';
+        let lastError;
+        for (const endpoint of OVERPASS_ENDPOINTS) {
+            try {
+                const response = await fetch(endpoint, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+                    body: "data=" + encodeURIComponent(query)
+                });
+                if (!response.ok) throw new Error("Overpass HTTP " + response.status);
+                return await response.json();
+            } catch (error) {
+                lastError = error;
+            }
+        }
+        throw lastError || new Error("Overpass není dostupný.");
+    }
+
+    async function processQueue() {
+        if (workerRunning) return;
+        workerRunning = true;
+        try {
+            while (pendingTiles.size) {
+                const elapsed = Date.now() - lastRequestAt;
+                if (elapsed < MIN_REQUEST_GAP_MS) {
+                    await new Promise(resolve => setTimeout(resolve, MIN_REQUEST_GAP_MS - elapsed));
+                }
+                const [id, tile] = pendingTiles.entries().next().value;
+                pendingTiles.delete(id);
+                try {
+                    const data = await queryOverpass(tile.lat, tile.lon);
+                    const settlements = [];
+                    for (const element of data.elements || []) {
+                        const tags = element.tags || {};
+                        if (!tags.place) continue;
+                        const lat = Number(element.lat ?? element.center?.lat);
+                        const lon = Number(element.lon ?? element.center?.lon);
+                        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+                        const name = tags.name || tags["name:cs"] || tags["name:en"];
+                        if (!name) continue;
+                        const item = {
+                            id: String(element.type) + "/" + String(element.id),
+                            osmType: element.type,
+                            osmId: String(element.id),
+                            name,
+                            lat,
+                            lon,
+                            population: tags.population || null,
+                            tags,
+                            discoveredAt: Date.now()
+                        };
+                        settlements.push(item);
+                        knownSettlements.set(item.id, item);
+                    }
+                    await putMany(STORE_SETTLEMENTS, settlements);
+                    scannedTiles.add(id);
+                    await putMany(STORE_SCANNED, [{ id, scannedAt: Date.now(), count: settlements.length }]);
+                    refreshVisibleMarkers();
+                } catch (error) {
+                    console.warn("WORLD SETTLEMENTS: oblast se nepodařilo načíst:", error);
+                    setStatus("Obce: načtení oblasti se nezdařilo; zkusím to znovu později.", true);
+                }
+                lastRequestAt = Date.now();
+            }
+        } finally {
+            workerRunning = false;
+        }
+    }
+
+    async function init() {
+        try {
+            const [settlements, tiles] = await Promise.all([
+                readAll(STORE_SETTLEMENTS),
+                readAll(STORE_SCANNED)
+            ]);
+            settlements.forEach(item => knownSettlements.set(item.id, item));
+            tiles.forEach(item => scannedTiles.add(item.id));
+            refreshVisibleMarkers();
+            setStatus("Obce: databáze připravena · " + knownSettlements.size.toLocaleString("cs-CZ") + " sídel v místní cache.");
+        } catch (error) {
+            console.warn("WORLD SETTLEMENTS: inicializace selhala:", error);
+            setStatus("Obce: místní databázi se nepodařilo připravit.", true);
+        }
+    }
+
+    window.WorldSettlements = {
+        scanExpansionPoint(point) {
+            if (!Array.isArray(point) || point.length < 2) return;
+            enqueueAround(Number(point[0]), Number(point[1]));
+            refreshVisibleMarkers();
+        },
+        refresh: refreshVisibleMarkers
+    };
+
+    if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", init, { once: true });
+    } else {
+        init();
+    }
+})();
