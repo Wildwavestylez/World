@@ -219,6 +219,9 @@
 
     function refreshVisibleMarkers() {
         for (const item of knownSettlements.values()) showSettlement(item);
+        if (window.WorldElectricalNetwork) window.WorldElectricalNetwork.sync(
+            Array.from(knownSettlements.values()).filter(item => isInhabitedSettlement(item) && isInsideTerritory(item)), currentMap
+        );
         setStatus("Obce: " + markers.size.toLocaleString("cs-CZ") +
             " objevených sídel v území · data uložena v tomto zařízení.");
     }
