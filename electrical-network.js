@@ -70,17 +70,19 @@
     if (edge.status === "orange") return "orange";
     return "green"; // Legacy "working" edges remain fully functional.
   }
+  function normalizedLegacyGreen(edge) { return edge.status === "green" || edge.status === "working"; }
   function capacityOf(status) { return status === "red" ? 0 : status === "orange" ? 0.6 : 1; }
   function makeEdge(parent, child) {
     const id = "v1:" + parent.id + "=>" + child.id;
-    const broken = roll(id) < 0.08;
+    const broken = false;
     const from = { lat: parent.transformerCoordinates[0], lon: parent.transformerCoordinates[1] };
     const to = { lat: child.transformerCoordinates[0], lon: child.transformerCoordinates[1] };
     return {
       id, fromId: parent.id, toId: child.id, fromName: parent.name, toName: child.name,
       from, to, lengthKm: Number(km(from, to).toFixed(3)),
-      status: broken ? "red" : "green",
-      fault: broken ? { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2, status: "unrepaired" } : null,
+      // New links start as unverified: the real condition of the line and transformers is unknown.
+      status: "orange",
+      fault: null,
       generated: true, createdAt: Date.now()
     };
   }
@@ -246,14 +248,19 @@
         Math.abs(edge.from.lat - from.lat) > 1e-10 || Math.abs(edge.from.lon - from.lon) > 1e-10 ||
         Math.abs(edge.to.lat - to.lat) > 1e-10 || Math.abs(edge.to.lon - to.lon) > 1e-10;
       const legacyStatus = edge.status;
+      // Old automatically generated green links were never inspected or repaired.
+      // Keep explicitly confirmed states, but downgrade unverified legacy links.
+      if (edge.generated && normalizedLegacyGreen(edge) && edge.statusConfirmed !== true) {
+        edge.status = "orange";
+        edge.fault = null;
+      }
       const normalizedStatus = statusOf(edge);
       if (changed) {
         edge.from = from; edge.to = to;
         edge.lengthKm = Number(km(from, to).toFixed(3));
         if (edge.fault) { edge.fault.lat = (from.lat + to.lat) / 2; edge.fault.lon = (from.lon + to.lon) / 2; }
       }
-      if (legacyStatus !== normalizedStatus) edge.status = normalizedStatus;
-      if (changed || legacyStatus !== normalizedStatus) await put(edge);
+      if (legacyStatus !== edge.status || changed) await put(edge);
     }
     const allEdges = Array.from(edges.values());
     const supply = calculateSupply(sorted, allEdges, sourceId);
@@ -280,6 +287,7 @@
       const edge = edges.get(edgeId);
       if (!edge) return false;
       edge.status = status;
+      edge.statusConfirmed = true;
       if (status === "red") {
         const from = edge.from, to = edge.to;
         edge.fault = { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2, status: "unrepaired" };
