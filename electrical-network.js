@@ -91,7 +91,7 @@
     const status = statusOf(edge);
     return {
       color: status === "red" ? "#c43b35" : status === "orange" ? "#d97706" : "#238348",
-      weight: 4, opacity: 0.95, dashArray: status === "red" ? "7 7" : status === "orange" ? "5 5" : null
+      weight: 4, opacity: 0.95, dashArray: status === "red" ? "7 7" : status === "orange" ? "5 5" : "2 8"
     };
   }
   function popupHtml(edge) {
@@ -208,16 +208,29 @@
     }
 
     const seen = new Set();
+    const visibleIds = new Set(sorted.map(item => item.id));
     for (const item of sorted) {
-      const connected = Array.from(edges.values()).some(e => e.fromId === item.id || e.toId === item.id);
-      if (connected) { seen.add(item.id); continue; }
-      const candidates = sorted.filter(x => x.id !== item.id && seen.has(x.id));
+      // A link to a settlement outside the current territory must not make
+      // this settlement look connected inside the currently visible network.
+      const connectedHere = Array.from(edges.values()).some(edge =>
+        (edge.fromId === item.id && visibleIds.has(edge.toId)) ||
+        (edge.toId === item.id && visibleIds.has(edge.fromId))
+      );
+      if (connectedHere) { seen.add(item.id); continue; }
+      const candidates = sorted.filter(candidate => candidate.id !== item.id && seen.has(candidate.id));
       if (candidates.length) {
-        candidates.sort((x, y) => km(item, { lat: x.transformerCoordinates[0], lon: x.transformerCoordinates[1] }) -
-          km(item, { lat: y.transformerCoordinates[0], lon: y.transformerCoordinates[1] }));
+        candidates.sort((x, y) =>
+          km(item, { lat: x.transformerCoordinates[0], lon: x.transformerCoordinates[1] }) -
+          km(item, { lat: y.transformerCoordinates[0], lon: y.transformerCoordinates[1] })
+        );
         const edge = makeEdge(candidates[0], item);
         edges.set(edge.id, edge);
-        await put(edge);
+        try {
+          await put(edge);
+        } catch (error) {
+          edges.delete(edge.id);
+          throw error;
+        }
       }
       seen.add(item.id);
     }
@@ -250,7 +263,17 @@
 
   window.WorldElectricalNetwork = {
     sync(items, map) {
-      queue = queue.then(() => syncNow(items, map)).catch(error => console.warn("WORLD ELECTRICAL NETWORK:", error));
+      queue = queue.then(() => syncNow(items, map)).catch(error => {
+        console.warn("WORLD ELECTRICAL NETWORK: první pokus selhal, opakuji:", error);
+        return new Promise(resolve => setTimeout(resolve, 700)).then(() => syncNow(items, map))
+          .catch(retryError => console.warn("WORLD ELECTRICAL NETWORK: opakovaný pokus selhal:", retryError));
+      });
+    },
+    retryConnections() {
+      const items = Array.from(currentNodes.values());
+      if (!items.length || !mapRef) return false;
+      this.sync(items, mapRef);
+      return true;
     },
     async setConnectionStatus(edgeId, status) {
       if (!["green", "orange", "red"].includes(status)) return false;
