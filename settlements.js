@@ -205,7 +205,8 @@
     }
 
     function showSettlement(item) {
-        if (!currentMap || markers.has(item.id) || !isInsideTerritory(item)) return;
+        // Pojmenované lokality ponecháme v cache, ale na herní mapě je nezobrazujeme: často jde o pole, lesy nebo pomístní názvy bez samostatného osídlení.
+        if (!currentMap || !isInhabitedSettlement(item) || markers.has(item.id) || !isInsideTerritory(item)) return;
         const marker = L.marker([item.lat, item.lon], {
             icon: markerIcon(item.tags.place),
             keyboard: true,
