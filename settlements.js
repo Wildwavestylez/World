@@ -134,11 +134,22 @@
         });
     }
 
+    function electricalSupplyLabel(item) {
+        if (!isInhabitedSettlement(item)) return "Neeviduje se samostatně";
+        const network = window.WorldElectricalNetwork;
+        const state = network && typeof network.getState === "function" ? network.getState() : null;
+        const settlement = state?.settlements?.find(entry => entry.id === item.id);
+        if (!settlement) return "Síť se připravuje";
+        if (settlement.status === "green") return "🟢 Plný přívod · 100 %";
+        if (settlement.status === "orange") return "🟠 Omezený přívod · " + settlement.supply + " %";
+        return "🔴 Bez proudu · 0 %";
+    }
+
     function popupHtml(item) {
         const population = item.population ? Number(item.population).toLocaleString("cs-CZ") : "Nezjištěno";
         const inhabited = isInhabitedSettlement(item);
         const economy = inhabited ? "<b>Nezaměstnanost:</b> Herní simulace se připravuje" : "<b>Ekonomika:</b> Pojmenovaná lokalita – bez samostatné ekonomiky";
-        const power = inhabited ? "<b>Elektřina:</b> Zásobování přes herní trafostanici" : "<b>Elektřina:</b> Neeviduje se samostatně";
+        const power = inhabited ? "<b>Elektřina:</b> " + electricalSupplyLabel(item) : "<b>Elektřina:</b> Neeviduje se samostatně";
         return '<div style="min-width:220px;font-family:Arial,sans-serif">' +
             '<div style="font-size:19px;font-weight:700;margin-bottom:3px">' + (inhabited ? "🏘️ " : "📍 ") + escapeHtml(item.name) + '</div>' +
             '<div style="color:#66717d;font-size:12px;margin-bottom:10px">' + escapeHtml(settlementType(item.tags)) + '</div>' +
@@ -176,9 +187,10 @@
         if (!currentMap || !isInhabitedSettlement(item) || transformerMarkers.has(item.id) || !isInsideTerritory(item)) return;
         const saved = transformerStates.get(item.id);
         const position = saved?.coordinates || transformerPosition(item);
-        const popup = '<div style="min-width:190px;font-family:Arial,sans-serif"><b style="font-size:15px">⚡ Herní trafostanice</b><br>' +
+        const popup = () => '<div style="min-width:190px;font-family:Arial,sans-serif"><b style="font-size:15px">⚡ Herní trafostanice</b><br>' +
             '<span style="color:#66717d;font-size:12px">Zásobuje oblast: ' + escapeHtml(item.name) + '</span><br>' +
-            '<div style="margin-top:8px;font-size:13px"><b>Stav:</b> ' + (saved?.status === "restored" ? "🟢 Obnovena" : "🔴 Čeká na opravu") + '</div>' +
+            '<div style="margin-top:8px;font-size:13px"><b>Přívod elektřiny:</b> ' + electricalSupplyLabel(item) + '</div>' +
+            '<div style="margin-top:6px;font-size:12px"><b>Evidence opravy:</b> ' + (saved?.status === "restored" ? "🟢 Obnovena" : "🔴 Čeká na opravu") + '</div>' +
             '<div style="margin-top:7px;color:#8a6a22;font-size:10px">Herně generovaný objekt · nikoli ověřená poloha skutečného transformátoru</div></div>';
         const marker = L.marker(position, { icon: transformerIcon(), keyboard: true, title: "Herní trafostanice – " + item.name, zIndexOffset: 500 }).bindPopup(popup, { maxWidth: 260 });
         marker.addTo(currentMap);
