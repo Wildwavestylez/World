@@ -150,7 +150,10 @@
         const record = network && typeof network.getTransformerState === "function"
             ? network.getTransformerState(item.id) : null;
         if (!record) return "Čeká na evidenci";
-        return record.conditionPercent + " % · " + record.yearsWithoutMaintenance + " let bez údržby";
+        const repair = record.repairSeconds === 0 ? "Bez plánované opravy" :
+            record.repairSeconds + " s · " + record.spareParts + " náhradních dílů";
+        return record.conditionPercent + " % · " + record.yearsWithoutMaintenance +
+            " let bez údržby · " + (record.repairLabel || "Stav nevyhodnocen") + " · " + repair;
     }
 
     function transformerLoadLabel(item) {
