@@ -318,7 +318,7 @@
       const a = byId.get(edge.fromId), b = byId.get(edge.toId);
       if (!a || !b) continue;
       if (!edge.wearModelVersion || edge.wearModelVersion < 2) {
-        if (!edge.lastRepairAt && !edge.fault?.status === "repaired") Object.assign(edge, inheritedWear(edge.id, "line"));
+        if (!edge.lastRepairAt && edge.fault?.status !== "repaired") Object.assign(edge, inheritedWear(edge.id, "line"));
         edge.wearModelVersion = 2;
         edge.inheritedWearApplied = true;
         await put(edge);
