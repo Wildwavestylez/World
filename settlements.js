@@ -145,6 +145,21 @@
         return "🔴 Bez proudu · 0 %";
     }
 
+    function transformerConditionLabel(item) {
+        const network = window.WorldElectricalNetwork;
+        const record = network && typeof network.getTransformerState === "function"
+            ? network.getTransformerState(item.id) : null;
+        if (!record) return "Čeká na evidenci";
+        return record.conditionPercent + " % · zatím bez simulovaného opotřebení";
+    }
+
+    function transformerLoadLabel(item) {
+        const network = window.WorldElectricalNetwork;
+        const record = network && typeof network.getTransformerState === "function"
+            ? network.getTransformerState(item.id) : null;
+        return record ? record.loadPercent + " % · odhad podle počtu obyvatel" : "Čeká na výpočet";
+    }
+
     function popupHtml(item) {
         const population = item.population ? Number(item.population).toLocaleString("cs-CZ") : "Nezjištěno";
         const inhabited = isInhabitedSettlement(item);
@@ -190,6 +205,8 @@
         const popup = () => '<div style="min-width:190px;font-family:Arial,sans-serif"><b style="font-size:15px">⚡ Herní trafostanice</b><br>' +
             '<span style="color:#66717d;font-size:12px">Zásobuje oblast: ' + escapeHtml(item.name) + '</span><br>' +
             '<div style="margin-top:8px;font-size:13px"><b>Přívod elektřiny:</b> ' + electricalSupplyLabel(item) + '</div>' +
+            '<div style="margin-top:6px;font-size:12px"><b>Zatížení trafa:</b> ' + transformerLoadLabel(item) + '</div>' +
+            '<div style="margin-top:4px;font-size:12px"><b>Stav trafa:</b> ' + transformerConditionLabel(item) + '</div>' +
             '<div style="margin-top:6px;font-size:12px"><b>Evidence opravy:</b> ' + (saved?.status === "restored" ? "🟢 Obnovena" : "🔴 Čeká na opravu") + '</div>' +
             '<div style="margin-top:7px;color:#8a6a22;font-size:10px">Herně generovaný objekt · nikoli ověřená poloha skutečného transformátoru</div></div>';
         const marker = L.marker(position, { icon: transformerIcon(), keyboard: true, title: "Herní trafostanice – " + item.name, zIndexOffset: 500 }).bindPopup(popup, { maxWidth: 260 });
