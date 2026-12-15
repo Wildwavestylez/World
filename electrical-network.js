@@ -1,52 +1,291 @@
-/* WORLD ELECTRICAL NETWORK: schematické herní propojení obcí; žádné další Overpass dotazy. */
+/* WORLD ELECTRICAL NETWORK: persistent game network over discovered settlement transformers. */
 (() => {
   "use strict";
-  const DB = "world-electrical-network", STORE = "connections";
+  const DB = "world-electrical-network", STORE = "connections", META = "meta";
   const edges = new Map(), lines = new Map(), faults = new Map();
-  let dbPromise = null, mapRef = null, queue = Promise.resolve();
+  let dbPromise = null, mapRef = null, queue = Promise.resolve(), currentNodes = new Map(), sourceId = null;
+
   function db() {
     if (dbPromise) return dbPromise;
     dbPromise = new Promise((resolve, reject) => {
-      const r = indexedDB.open(DB, 1);
-      r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE, {keyPath:"id"}); };
-      r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
-    }); return dbPromise;
+      const r = indexedDB.open(DB, 2);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE, { keyPath: "id" });
+        if (!d.objectStoreNames.contains(META)) d.createObjectStore(META, { keyPath: "id" });
+      };
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    return dbPromise;
   }
-  async function all() { const d = await db(); return new Promise((resolve,reject) => { const r=d.transaction(STORE).objectStore(STORE).getAll(); r.onsuccess=()=>resolve(r.result||[]); r.onerror=()=>reject(r.error); }); }
-  async function put(x) { const d=await db(); return new Promise((resolve,reject)=>{ const t=d.transaction(STORE,"readwrite"); t.objectStore(STORE).put(x); t.oncomplete=resolve; t.onerror=()=>reject(t.error); }); }
-  function km(a,b) { const rad=x=>x*Math.PI/180, p1=rad(a.lat),p2=rad(b.lat),dp=rad(b.lat-a.lat),dl=rad(b.lon-a.lon); const h=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2; return 6371*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h)); }
-  function roll(id) { let h=2166136261; for(let i=0;i<id.length;i++){h^=id.charCodeAt(i);h=Math.imul(h,16777619);} return (h>>>0)/4294967296; }
-  function makeEdge(parent, child) { const id="v1:"+parent.id+"=>"+child.id, broken=roll(id)<0.08; return {id,fromId:parent.id,toId:child.id,fromName:parent.name,toName:child.name,from:{lat:parent.transformerCoordinates[0],lon:parent.transformerCoordinates[1]},to:{lat:child.transformerCoordinates[0],lon:child.transformerCoordinates[1]},lengthKm:Number(km({lat:parent.transformerCoordinates[0],lon:parent.transformerCoordinates[1]},{lat:child.transformerCoordinates[0],lon:child.transformerCoordinates[1]}).toFixed(3)),status:broken?"fault":"working",fault:broken?{lat:(parent.transformerCoordinates[0]+child.transformerCoordinates[0])/2,lon:(parent.transformerCoordinates[1]+child.transformerCoordinates[1])/2,status:"unrepaired"}:null,generated:true,createdAt:Date.now()}; }
-  function safe(x) { return String(x||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+  async function all() {
+    const d = await db();
+    return new Promise((resolve, reject) => {
+      const r = d.transaction(STORE).objectStore(STORE).getAll();
+      r.onsuccess = () => resolve(r.result || []);
+      r.onerror = () => reject(r.error);
+    });
+  }
+  async function put(record) {
+    const d = await db();
+    return new Promise((resolve, reject) => {
+      const t = d.transaction(STORE, "readwrite");
+      t.objectStore(STORE).put(record);
+      t.oncomplete = resolve;
+      t.onerror = () => reject(t.error);
+    });
+  }
+  async function getMeta(id) {
+    const d = await db();
+    return new Promise((resolve, reject) => {
+      const r = d.transaction(META).objectStore(META).get(id);
+      r.onsuccess = () => resolve(r.result || null);
+      r.onerror = () => reject(r.error);
+    });
+  }
+  async function putMeta(record) {
+    const d = await db();
+    return new Promise((resolve, reject) => {
+      const t = d.transaction(META, "readwrite");
+      t.objectStore(META).put(record);
+      t.oncomplete = resolve;
+      t.onerror = () => reject(t.error);
+    });
+  }
+  const km = (a, b) => {
+    const rad = x => x * Math.PI / 180;
+    const p1 = rad(a.lat), p2 = rad(b.lat), dp = rad(b.lat - a.lat), dl = rad(b.lon - a.lon);
+    const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  };
+  function roll(id) {
+    let h = 2166136261;
+    for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0) / 4294967296;
+  }
+  function statusOf(edge) {
+    if (edge.fault && edge.fault.status === "repaired") return "green";
+    if (edge.status === "fault" || edge.status === "red") return "red";
+    if (edge.status === "orange") return "orange";
+    return "green"; // Legacy "working" edges remain fully functional.
+  }
+  function capacityOf(status) { return status === "red" ? 0 : status === "orange" ? 0.6 : 1; }
+  function makeEdge(parent, child) {
+    const id = "v1:" + parent.id + "=>" + child.id;
+    const broken = roll(id) < 0.08;
+    const from = { lat: parent.transformerCoordinates[0], lon: parent.transformerCoordinates[1] };
+    const to = { lat: child.transformerCoordinates[0], lon: child.transformerCoordinates[1] };
+    return {
+      id, fromId: parent.id, toId: child.id, fromName: parent.name, toName: child.name,
+      from, to, lengthKm: Number(km(from, to).toFixed(3)),
+      status: broken ? "red" : "green",
+      fault: broken ? { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2, status: "unrepaired" } : null,
+      generated: true, createdAt: Date.now()
+    };
+  }
+  function safe(value) {
+    return String(value || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  }
+  function lineStyle(edge) {
+    const status = statusOf(edge);
+    return {
+      color: status === "red" ? "#c43b35" : status === "orange" ? "#d97706" : "#238348",
+      weight: 4, opacity: 0.95, dashArray: status === "red" ? "7 7" : status === "orange" ? "5 5" : null
+    };
+  }
+  function popupHtml(edge) {
+    const status = statusOf(edge);
+    const label = status === "red" ? "🔴 Přerušené – 0 %"
+      : status === "orange" ? "🟠 Provizorní – 60 %"
+      : "🟢 Funkční – 100 %";
+    return "<b>⚡ Herní elektrické propojení</b><br>" +
+      safe(edge.fromName) + " – " + safe(edge.toName) +
+      "<br><b>Délka:</b> " + Number(edge.lengthKm || 0).toLocaleString("cs-CZ") + " km" +
+      "<br><b>Stav:</b> " + label +
+      "<br><small>Schematická herní trasa, nikoli skutečné vedení OSM.</small>";
+  }
   function draw(edge, byId) {
-    if(!mapRef) return; const a=byId.get(edge.fromId), b=byId.get(edge.toId); if(!a||!b) return;
-    if(!lines.has(edge.id)){ const broken=edge.status==="fault"; const from=edge.from||{lat:a.transformerCoordinates[0],lon:a.transformerCoordinates[1]}; const to=edge.to||{lat:b.transformerCoordinates[0],lon:b.transformerCoordinates[1]}; const line=L.polyline([[from.lat,from.lon],[to.lat,to.lon]],{color:broken?"#c43b35":"#d6ad2d",weight:3,opacity:.9,dashArray:broken?"7 7":"5 5"});
-      line.bindPopup("<b>⚡ Herní elektrické propojení</b><br>"+safe(a.name)+" – "+safe(b.name)+"<br><b>Délka:</b> "+edge.lengthKm.toLocaleString("cs-CZ")+" km<br><b>Stav:</b> "+(broken?"🔴 Porucha":"🟢 Funkční")+"<br><small>Schematická herní trasa, nikoli skutečné vedení OSM.</small>"); line.addTo(mapRef); lines.set(edge.id,line); }
-    if(edge.fault && edge.fault.status!=="repaired" && !faults.has(edge.id)){ const icon=L.divIcon({className:"world-power-fault",html:'<div style="width:27px;height:27px;border:2px solid white;border-radius:50%;background:#b83232;display:flex;align-items:center;justify-content:center">⚠️</div>',iconSize:[31,31],iconAnchor:[15,15]}); const marker=L.marker([edge.fault.lat,edge.fault.lon],{icon,title:"Porucha elektrického vedení",zIndexOffset:700}).bindPopup("<b>⚠️ Porucha elektrického vedení</b><br>"+safe(edge.fromName)+" – "+safe(edge.toName)+"<br>Čeká na elektrikáře<br><small>Herně generovaná porucha.</small>"); marker.addTo(mapRef); faults.set(edge.id,marker); }
+    if (!mapRef) return;
+    const a = byId.get(edge.fromId), b = byId.get(edge.toId);
+    if (!a || !b) return;
+    const from = edge.from || { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] };
+    const to = edge.to || { lat: b.transformerCoordinates[0], lon: b.transformerCoordinates[1] };
+    const positions = [[from.lat, from.lon], [to.lat, to.lon]];
+    let line = lines.get(edge.id);
+    if (!line) {
+      line = L.polyline(positions, lineStyle(edge));
+      line.addTo(mapRef);
+      lines.set(edge.id, line);
+    } else {
+      line.setLatLngs(positions);
+      line.setStyle(lineStyle(edge));
+    }
+    line.bindPopup(popupHtml(edge));
+    const status = statusOf(edge);
+    const shouldShowFault = status === "red";
+    let marker = faults.get(edge.id);
+    if (shouldShowFault) {
+      const point = edge.fault || { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2 };
+      if (!marker) {
+        const icon = L.divIcon({
+          className: "world-power-fault",
+          html: '<div style="width:27px;height:27px;border:2px solid white;border-radius:50%;background:#b83232;display:flex;align-items:center;justify-content:center">⚠️</div>',
+          iconSize: [31, 31], iconAnchor: [15, 15]
+        });
+        marker = L.marker([point.lat, point.lon], { icon, title: "Porucha elektrického vedení", zIndexOffset: 700 });
+        marker.addTo(mapRef);
+        faults.set(edge.id, marker);
+      } else {
+        marker.setLatLng([point.lat, point.lon]);
+      }
+      marker.bindPopup("<b>⚠️ Porucha elektrického vedení</b><br>" +
+        safe(edge.fromName) + " – " + safe(edge.toName) + "<br>Čeká na opravu<br><small>Herně generovaná porucha.</small>");
+    } else if (marker) {
+      mapRef.removeLayer(marker);
+      faults.delete(edge.id);
+    }
   }
-  async function syncNow(items,map){ if(map)mapRef=map; if(!mapRef||!Array.isArray(items)||!items.length)return; if(!edges.size)(await all()).forEach(x=>edges.set(x.id,x));
-    const sorted=items.slice().sort((a,b)=>(Number(a.discoveredAt)||0)-(Number(b.discoveredAt)||0)||a.id.localeCompare(b.id)); const seen=new Set();
-    for(const item of sorted){ const connected=Array.from(edges.values()).some(e=>e.fromId===item.id||e.toId===item.id); if(connected){seen.add(item.id);continue;} const candidates=sorted.filter(x=>x.id!==item.id&&seen.has(x.id)); if(candidates.length){candidates.sort((x,y)=>km(item,x)-km(item,y)); const edge=makeEdge(candidates[0],item); edges.set(edge.id,edge); await put(edge);} seen.add(item.id); }
-    const byId=new Map(sorted.map(x=>[x.id,x]));
-    // Migrate old links to transformer positions without changing their IDs or repair state.
-    for(const edge of edges.values()){
-      const a=byId.get(edge.fromId), b=byId.get(edge.toId);
-      if(!a||!b)continue;
-      const from={lat:a.transformerCoordinates[0],lon:a.transformerCoordinates[1]};
-      const to={lat:b.transformerCoordinates[0],lon:b.transformerCoordinates[1]};
-      const changed=!edge.from||!edge.to||Math.abs(edge.from.lat-from.lat)>1e-10||Math.abs(edge.from.lon-from.lon)>1e-10||Math.abs(edge.to.lat-to.lat)>1e-10||Math.abs(edge.to.lon-to.lon)>1e-10;
-      if(changed){
-        edge.from=from; edge.to=to;
-        edge.lengthKm=Number(km(from,to).toFixed(3));
-        if(edge.fault){edge.fault.lat=(from.lat+to.lat)/2;edge.fault.lon=(from.lon+to.lon)/2;}
-        await put(edge);
+
+  function calculateSupply(nodes, allEdges, rootId) {
+    const adjacency = new Map();
+    for (const node of nodes) adjacency.set(node.id, []);
+    for (const edge of allEdges) {
+      if (!adjacency.has(edge.fromId) || !adjacency.has(edge.toId)) continue;
+      const capacity = capacityOf(statusOf(edge));
+      if (capacity <= 0) continue;
+      adjacency.get(edge.fromId).push({ id: edge.toId, capacity });
+      adjacency.get(edge.toId).push({ id: edge.fromId, capacity });
+    }
+    const supply = new Map();
+    if (!adjacency.has(rootId)) return supply;
+    supply.set(rootId, 1);
+    const queue = [rootId];
+    while (queue.length) {
+      const id = queue.shift(), current = supply.get(id) || 0;
+      for (const next of adjacency.get(id) || []) {
+        const candidate = Math.min(current, next.capacity);
+        if (candidate > (supply.get(next.id) || 0)) {
+          supply.set(next.id, candidate);
+          queue.push(next.id);
+        }
       }
     }
-    for(const edge of edges.values())draw(edge,byId);
-    let node=document.getElementById("electricalNetworkStatus");
-    if(!node){node=document.createElement("div");node.id="electricalNetworkStatus";node.style.cssText="margin-top:4px;font-size:12px;color:#536273";const info=document.getElementById("info");if(info)info.appendChild(node);}
-    const n=Array.from(edges.values()).filter(x=>x.status==="fault").length;
-    node.textContent="Elektřina: "+edges.size.toLocaleString("cs-CZ")+" propojení trafostanic · poruchy: "+n.toLocaleString("cs-CZ");
+    return supply;
   }
-  window.WorldElectricalNetwork={sync(items,map){queue=queue.then(()=>syncNow(items,map)).catch(e=>console.warn("WORLD ELECTRICAL NETWORK:",e));},getState(){return {connections:Array.from(edges.values()),faultCount:Array.from(edges.values()).filter(x=>x.status==="fault").length};}};
+
+  function renderStatus(nodes, allEdges, supply) {
+    let node = document.getElementById("electricalNetworkStatus");
+    if (!node) {
+      node = document.createElement("div");
+      node.id = "electricalNetworkStatus";
+      node.style.cssText = "margin-top:4px;font-size:12px;color:#536273";
+      const info = document.getElementById("info");
+      if (info) info.appendChild(node);
+    }
+    const powered = nodes.filter(x => (supply.get(x.id) || 0) >= 0.999).length;
+    const partial = nodes.filter(x => (supply.get(x.id) || 0) > 0 && (supply.get(x.id) || 0) < 0.999).length;
+    const offline = nodes.length - powered - partial;
+    const red = allEdges.filter(x => statusOf(x) === "red").length;
+    const orange = allEdges.filter(x => statusOf(x) === "orange").length;
+    const source = nodes.find(x => x.id === sourceId);
+    node.textContent = "Elektřina · zdroj: " + (source ? source.name : "čeká na první sídlo") +
+      " · plný přívod: " + powered + " · omezený: " + partial + " · bez proudu: " + offline +
+      " · vedení: " + red + " přerušených / " + orange + " provizorních";
+  }
+
+  async function syncNow(items, map) {
+    if (map) mapRef = map;
+    if (!mapRef || !Array.isArray(items) || !items.length) return;
+    if (!edges.size) (await all()).forEach(x => { if (x && x.id && x.fromId && x.toId) edges.set(x.id, x); });
+    const sorted = items.slice().sort((a, b) =>
+      (Number(a.discoveredAt) || 0) - (Number(b.discoveredAt) || 0) || a.id.localeCompare(b.id));
+    const meta = await getMeta("power-source");
+    sourceId = meta?.settlementId || sourceId;
+    if (!sourceId || !sorted.some(x => x.id === sourceId)) {
+      sourceId = sorted[0].id;
+      await putMeta({ id: "power-source", settlementId: sourceId, createdAt: Date.now() });
+    }
+
+    const seen = new Set();
+    for (const item of sorted) {
+      const connected = Array.from(edges.values()).some(e => e.fromId === item.id || e.toId === item.id);
+      if (connected) { seen.add(item.id); continue; }
+      const candidates = sorted.filter(x => x.id !== item.id && seen.has(x.id));
+      if (candidates.length) {
+        candidates.sort((x, y) => km(item, { lat: x.transformerCoordinates[0], lon: x.transformerCoordinates[1] }) -
+          km(item, { lat: y.transformerCoordinates[0], lon: y.transformerCoordinates[1] }));
+        const edge = makeEdge(candidates[0], item);
+        edges.set(edge.id, edge);
+        await put(edge);
+      }
+      seen.add(item.id);
+    }
+
+    const byId = new Map(sorted.map(x => [x.id, x]));
+    currentNodes = byId;
+    for (const edge of edges.values()) {
+      const a = byId.get(edge.fromId), b = byId.get(edge.toId);
+      if (!a || !b) continue;
+      const from = { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] };
+      const to = { lat: b.transformerCoordinates[0], lon: b.transformerCoordinates[1] };
+      const changed = !edge.from || !edge.to ||
+        Math.abs(edge.from.lat - from.lat) > 1e-10 || Math.abs(edge.from.lon - from.lon) > 1e-10 ||
+        Math.abs(edge.to.lat - to.lat) > 1e-10 || Math.abs(edge.to.lon - to.lon) > 1e-10;
+      const legacyStatus = edge.status;
+      const normalizedStatus = statusOf(edge);
+      if (changed) {
+        edge.from = from; edge.to = to;
+        edge.lengthKm = Number(km(from, to).toFixed(3));
+        if (edge.fault) { edge.fault.lat = (from.lat + to.lat) / 2; edge.fault.lon = (from.lon + to.lon) / 2; }
+      }
+      if (legacyStatus !== normalizedStatus) edge.status = normalizedStatus;
+      if (changed || legacyStatus !== normalizedStatus) await put(edge);
+    }
+    const allEdges = Array.from(edges.values());
+    const supply = calculateSupply(sorted, allEdges, sourceId);
+    for (const edge of allEdges) draw(edge, byId);
+    renderStatus(sorted, allEdges, supply);
+  }
+
+  window.WorldElectricalNetwork = {
+    sync(items, map) {
+      queue = queue.then(() => syncNow(items, map)).catch(error => console.warn("WORLD ELECTRICAL NETWORK:", error));
+    },
+    async setConnectionStatus(edgeId, status) {
+      if (!["green", "orange", "red"].includes(status)) return false;
+      const edge = edges.get(edgeId);
+      if (!edge) return false;
+      edge.status = status;
+      if (status === "red") {
+        const from = edge.from, to = edge.to;
+        edge.fault = { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2, status: "unrepaired" };
+      } else if (status === "orange") {
+        edge.fault = { ...(edge.fault || {}), lat: (edge.from.lat + edge.to.lat) / 2, lon: (edge.from.lon + edge.to.lon) / 2, status: "temporary" };
+      } else {
+        edge.fault = null;
+      }
+      await put(edge);
+      const allEdges = Array.from(edges.values());
+      const nodes = Array.from(currentNodes.values());
+      const supply = calculateSupply(nodes, allEdges, sourceId);
+      for (const item of allEdges) draw(item, currentNodes);
+      renderStatus(nodes, allEdges, supply);
+      return true;
+    },
+    getState() {
+      const nodes = Array.from(currentNodes.values());
+      const connections = Array.from(edges.values());
+      const supply = calculateSupply(nodes, connections, sourceId);
+      return {
+        sourceId,
+        connections,
+        settlements: nodes.map(item => ({
+          id: item.id, name: item.name, supply: Math.round((supply.get(item.id) || 0) * 100),
+          status: (supply.get(item.id) || 0) >= 0.999 ? "green" : (supply.get(item.id) || 0) > 0 ? "orange" : "red"
+        })),
+        faultCount: connections.filter(x => statusOf(x) === "red").length
+      };
+    }
+  };
 })();
