@@ -9,10 +9,14 @@
     const TILE_DEGREES = 0.02;
     const SEGMENT_LENGTH_M = 200;
     const REPAIR_COST_PER_200M = 25;
-    const VEHICLE_SPEED_MPS = 9;
-    const REPAIR_DURATION_MS = 15000; // Multicara: 15 sekund na 200m úsek.
+    // Maximální rychlost podle stavu silnice (km/h).
+    const ROAD_SPEED_PROFILES = {
+        felicia: { red: 20, orange: 45, green: 80 },
+        liaz: { red: 20, orange: 45, green: 80 },
+        multicar: { red: 12, orange: 25, green: 35 }
+    };
+    const REPAIR_DURATION_MS = 15000; // Multikára: 15 sekund na 200m úsek.
     const VEHICLE_POLL_MS = 5000;
-    const LIAZ_SPEED_MPS = 60 / 3.6;
     const LIAZ_REPAIR_DURATION_MS = 8000;
     const LIAZ_REPAIR_COST_PER_200M = 40;
     const FINISHER_SPEED_MPS = 18 / 3.6;
@@ -467,13 +471,23 @@
         }
     }
 
+    function roadSpeedMps(vehicleType, fromKey, toKey) {
+        const node = roadGraph.get(fromKey);
+        const edge = node?.edges.find(item => item.to === toKey);
+        const condition = edge ? (segmentStates.get(edge.segmentId) || "red") : "red";
+        const profile = ROAD_SPEED_PROFILES[vehicleType] || ROAD_SPEED_PROFILES.multicar;
+        return (profile[condition] || profile.red) / 3.6;
+    }
     async function animateVehicleAlong(path) {
         const coords = path.coordinates;
         if (!coords || coords.length < 2) return;
         for (let i = 1; i < coords.length; i++) {
             const a = coords[i - 1], b = coords[i];
             const length = haversine(a, b);
-            const duration = Math.max(180, length / VEHICLE_SPEED_MPS * 1000);
+            const fromKey = path.keys?.[i - 1] || graphNodeKey(a);
+            const toKey = path.keys?.[i] || graphNodeKey(b);
+            const speed = roadSpeedMps("multicar", fromKey, toKey);
+            const duration = Math.max(180, length / speed * 1000);
             const started = performance.now();
             await new Promise(resolve => {
                 function frame(now) {
@@ -716,7 +730,10 @@
         if (!coords || coords.length < 2) return;
         for (let i = 1; i < coords.length; i++) {
             const a = coords[i - 1], b = coords[i];
-            const duration = Math.max(180, haversine(a, b) / LIAZ_SPEED_MPS * 1000);
+            const fromKey = path.keys?.[i - 1] || graphNodeKey(a);
+            const toKey = path.keys?.[i] || graphNodeKey(b);
+            const speed = roadSpeedMps("liaz", fromKey, toKey);
+            const duration = Math.max(180, haversine(a, b) / speed * 1000);
             const started = performance.now();
             await new Promise(resolve => {
                 function frame(now) {
