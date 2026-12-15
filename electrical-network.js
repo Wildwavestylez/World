@@ -3,7 +3,7 @@
   "use strict";
   const DB = "world-electrical-network", STORE = "connections", META = "meta";
   const edges = new Map(), lines = new Map(), faults = new Map();
-  let dbPromise = null, mapRef = null, queue = Promise.resolve(), currentNodes = new Map(), sourceId = null;
+  let dbPromise = null, mapRef = null, queue = Promise.resolve(), currentNodes = new Map(), currentTransformerStates = new Map(), sourceId = null;
 
   function db() {
     if (dbPromise) return dbPromise;
@@ -72,6 +72,40 @@
   }
   function normalizedLegacyGreen(edge) { return edge.status === "green" || edge.status === "working"; }
   function capacityOf(status) { return status === "red" ? 0 : status === "orange" ? 0.6 : 1; }
+
+  function estimateLoad(item) {
+    const population = Math.max(0, Number(item.population) || 0);
+    if (population >= 10000) return 90;
+    if (population >= 2000) return 75;
+    if (population >= 500) return 60;
+    if (population >= 100) return 45;
+    return 30;
+  }
+
+  async function getTransformerRecord(item) {
+    const id = "transformer:" + item.id;
+    let record = await getMeta(id);
+    if (!record) {
+      record = {
+        id,
+        settlementId: item.id,
+        name: item.name,
+        loadPercent: estimateLoad(item),
+        conditionPercent: 100,
+        status: "unverified",
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      await putMeta(record);
+    } else {
+      const loadPercent = estimateLoad(item);
+      if (record.name !== item.name || record.loadPercent !== loadPercent) {
+        record = { ...record, name: item.name, loadPercent, updatedAt: Date.now() };
+        await putMeta(record);
+      }
+    }
+    return record;
+  }
   function makeEdge(parent, child) {
     const id = "v1:" + parent.id + "=>" + child.id;
     const broken = false;
@@ -264,8 +298,11 @@
     }
     const allEdges = Array.from(edges.values());
     const supply = calculateSupply(sorted, allEdges, sourceId);
+    const transformerStates = new Map();
+    for (const item of sorted) transformerStates.set(item.id, await getTransformerRecord(item));
     for (const edge of allEdges) draw(edge, byId);
     renderStatus(sorted, allEdges, supply);
+    currentTransformerStates = transformerStates;
   }
 
   window.WorldElectricalNetwork = {
@@ -304,6 +341,10 @@
       renderStatus(nodes, allEdges, supply);
       return true;
     },
+    getTransformerState(settlementId) {
+      const record = currentTransformerStates.get(settlementId);
+      return record ? { ...record } : null;
+    },
     getState() {
       const nodes = Array.from(currentNodes.values());
       const connections = Array.from(edges.values());
@@ -313,7 +354,8 @@
         connections,
         settlements: nodes.map(item => ({
           id: item.id, name: item.name, supply: Math.round((supply.get(item.id) || 0) * 100),
-          status: (supply.get(item.id) || 0) >= 0.999 ? "green" : (supply.get(item.id) || 0) > 0 ? "orange" : "red"
+          status: (supply.get(item.id) || 0) >= 0.999 ? "green" : (supply.get(item.id) || 0) > 0 ? "orange" : "red",
+          transformer: currentTransformerStates.get(item.id) ? { ...currentTransformerStates.get(item.id) } : null
         })),
         faultCount: connections.filter(x => statusOf(x) === "red").length
       };
