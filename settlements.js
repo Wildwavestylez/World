@@ -27,6 +27,8 @@
     let workerRunning = false;
     let lastRequestAt = 0;
     let statusNode = null;
+    let currentTerritory = null;
+    let currentMap = null;
 
     function getStatusNode() {
         if (statusNode) return statusNode;
@@ -139,20 +141,28 @@
     }
 
     function isInsideTerritory(item) {
-        return Array.isArray(window.polygonPoints) &&
-            window.polygonPoints.length >= 3 &&
-            typeof window.isPointInPolygon === "function" &&
-            window.isPointInPolygon([item.lat, item.lon], window.polygonPoints);
+        const polygon = currentTerritory;
+        if (!Array.isArray(polygon) || polygon.length < 3) return false;
+        const x = item.lon, y = item.lat;
+        let inside = false;
+        for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+            const xi = polygon[i][1], yi = polygon[i][0];
+            const xj = polygon[j][1], yj = polygon[j][0];
+            const intersects = ((yi > y) !== (yj > y)) &&
+                (x < (xj - xi) * (y - yi) / (yj - yi) + xi);
+            if (intersects) inside = !inside;
+        }
+        return inside;
     }
 
     function showSettlement(item) {
-        if (!window.map || markers.has(item.id) || !isInsideTerritory(item)) return;
+        if (!currentMap || markers.has(item.id) || !isInsideTerritory(item)) return;
         const marker = L.marker([item.lat, item.lon], {
             icon: markerIcon(item.tags.place),
             keyboard: true,
             title: item.name
         }).bindPopup(popupHtml(item), { maxWidth: 300 });
-        marker.addTo(window.map);
+        marker.addTo(currentMap);
         markers.set(item.id, marker);
     }
 
@@ -261,12 +271,18 @@
     }
 
     window.WorldSettlements = {
-        scanExpansionPoint(point) {
+        scanExpansionPoint(point, territory, leafletMap) {
             if (!Array.isArray(point) || point.length < 2) return;
+            if (Array.isArray(territory)) currentTerritory = territory;
+            if (leafletMap) currentMap = leafletMap;
             enqueueAround(Number(point[0]), Number(point[1]));
             refreshVisibleMarkers();
         },
-        refresh: refreshVisibleMarkers
+        refresh(territory, leafletMap) {
+            if (Array.isArray(territory)) currentTerritory = territory;
+            if (leafletMap) currentMap = leafletMap;
+            refreshVisibleMarkers();
+        }
     };
 
     if (document.readyState === "loading") {
