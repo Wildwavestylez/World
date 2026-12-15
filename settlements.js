@@ -7,9 +7,10 @@
     "use strict";
 
     const DB_NAME = "world-settlements";
-    const DB_VERSION = 1;
+    const DB_VERSION = 2;
     const STORE_SETTLEMENTS = "settlements";
     const STORE_SCANNED = "scannedTiles";
+    const STORE_TRANSFORMERS = "transformers";
     const SEARCH_RADIUS_M = 1800;
     const TILE_SIZE = 0.02;
     const MIN_REQUEST_GAP_MS = 15000;
@@ -20,6 +21,8 @@
     ];
 
     const markers = new Map();
+    const transformerMarkers = new Map();
+    const transformerStates = new Map();
     const knownSettlements = new Map();
     const scannedTiles = new Set();
     const pendingTiles = new Map();
@@ -62,6 +65,9 @@
                 }
                 if (!db.objectStoreNames.contains(STORE_SCANNED)) {
                     db.createObjectStore(STORE_SCANNED, { keyPath: "id" });
+                }
+                if (!db.objectStoreNames.contains(STORE_TRANSFORMERS)) {
+                    db.createObjectStore(STORE_TRANSFORMERS, { keyPath: "id" });
                 }
             };
             request.onsuccess = () => resolve(request.result);
@@ -107,14 +113,19 @@
             village: "Vesnice",
             hamlet: "Osada",
             isolated_dwelling: "Samota",
-            locality: "Místní část"
+            locality: "Pojmenovaná lokalita"
         })[place] || "Sídlo";
+    }
+
+    function isInhabitedSettlement(item) {
+        return ["city", "town", "village", "hamlet", "isolated_dwelling"].includes(item.tags?.place);
     }
 
     function markerIcon(place) {
         const symbol = place === "city" ? "🏙️" :
             place === "town" ? "🏢" :
-            place === "hamlet" || place === "isolated_dwelling" ? "🏡" : "🏘️";
+            place === "hamlet" || place === "isolated_dwelling" ? "🏡" :
+            place === "locality" ? "📍" : "🏘️";
         return L.divIcon({
             className: "world-settlement-marker",
             html: '<div style="width:34px;height:34px;border:2px solid #fff;border-radius:50%;background:#245b8f;box-shadow:0 2px 7px #0006;display:flex;align-items:center;justify-content:center;font-size:19px">' + symbol + '</div>',
@@ -124,22 +135,60 @@
     }
 
     function popupHtml(item) {
-        const population = item.population
-            ? Number(item.population).toLocaleString("cs-CZ")
-            : "Nezjištěno";
+        const population = item.population ? Number(item.population).toLocaleString("cs-CZ") : "Nezjištěno";
+        const inhabited = isInhabitedSettlement(item);
+        const economy = inhabited ? "<b>Nezaměstnanost:</b> Herní simulace se připravuje" : "<b>Ekonomika:</b> Pojmenovaná lokalita – bez samostatné ekonomiky";
+        const power = inhabited ? "<b>Elektřina:</b> Zásobování přes herní trafostanici" : "<b>Elektřina:</b> Neeviduje se samostatně";
         return '<div style="min-width:220px;font-family:Arial,sans-serif">' +
-            '<div style="font-size:19px;font-weight:700;margin-bottom:3px">🏘️ ' + escapeHtml(item.name) + '</div>' +
+            '<div style="font-size:19px;font-weight:700;margin-bottom:3px">' + (inhabited ? "🏘️ " : "📍 ") + escapeHtml(item.name) + '</div>' +
             '<div style="color:#66717d;font-size:12px;margin-bottom:10px">' + escapeHtml(settlementType(item.tags)) + '</div>' +
             '<div style="font-size:13px;line-height:1.65">' +
-            '<b>Obyvatelé:</b> ' + population + '<br>' +
-            '<b>Silnice:</b> Herní stav se připravuje<br>' +
-            '<b>Elektřina:</b> Zatím neevidováno<br>' +
-            '<b>Mobilní signál:</b> Zatím neevidováno<br>' +
-            '<b>Nezaměstnanost:</b> Simulace se připravuje' +
+            "<b>Obyvatelé:</b> " + (inhabited ? population : "Není samostatně evidováno") + "<br>" +
+            "<b>Silnice:</b> Herní stav se připravuje<br>" + power + "<br>" +
+            "<b>Mobilní signál:</b> Herní stav se připravuje<br>" + economy +
             '</div><div style="margin-top:9px;padding-top:7px;border-top:1px solid #ddd;color:#78838e;font-size:10px">WORLD SETTLEMENTS · OSM ID ' +
             escapeHtml(item.id) + '</div></div>';
     }
 
+    function stableAngle(id) {
+        let hash = 0;
+        for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+        return (Math.abs(hash) % 360) * Math.PI / 180;
+    }
+
+    function transformerPosition(item) {
+        const angle = stableAngle(item.id);
+        const distance = 0.00045;
+        const cosLat = Math.max(0.2, Math.cos(item.lat * Math.PI / 180));
+        return [item.lat + Math.cos(angle) * distance, item.lon + Math.sin(angle) * distance / cosLat];
+    }
+
+    function transformerIcon() {
+        return L.divIcon({
+            className: "world-transformer-marker",
+            html: '<div title="Herní trafostanice" style="width:25px;height:25px;border:2px solid #fff;border-radius:7px;background:#d69e28;box-shadow:0 2px 6px #0007;display:flex;align-items:center;justify-content:center;font-size:15px">⚡</div>',
+            iconSize: [29, 29],
+            iconAnchor: [14, 14]
+        });
+    }
+
+    function showTransformer(item) {
+        if (!currentMap || !isInhabitedSettlement(item) || transformerMarkers.has(item.id) || !isInsideTerritory(item)) return;
+        const saved = transformerStates.get(item.id);
+        const position = saved?.coordinates || transformerPosition(item);
+        const popup = '<div style="min-width:190px;font-family:Arial,sans-serif"><b style="font-size:15px">⚡ Herní trafostanice</b><br>' +
+            '<span style="color:#66717d;font-size:12px">Zásobuje oblast: ' + escapeHtml(item.name) + '</span><br>' +
+            '<div style="margin-top:8px;font-size:13px"><b>Stav:</b> ' + (saved?.status === "restored" ? "🟢 Obnovena" : "🔴 Čeká na opravu") + '</div>' +
+            '<div style="margin-top:7px;color:#8a6a22;font-size:10px">Herně generovaný objekt · nikoli ověřená poloha skutečného transformátoru</div></div>';
+        const marker = L.marker(position, { icon: transformerIcon(), keyboard: true, title: "Herní trafostanice – " + item.name, zIndexOffset: 500 }).bindPopup(popup, { maxWidth: 260 });
+        marker.addTo(currentMap);
+        transformerMarkers.set(item.id, marker);
+        if (!saved) {
+            const state = { id: item.id, settlementId: item.id, coordinates: position, status: "damaged", generated: true, createdAt: Date.now() };
+            transformerStates.set(item.id, state);
+            putMany(STORE_TRANSFORMERS, [state]).catch(error => console.warn("WORLD SETTLEMENTS: trafostanici se nepodařilo uložit:", error));
+        }
+    }
     function isInsideTerritory(item) {
         const polygon = currentTerritory;
         if (!Array.isArray(polygon) || polygon.length < 3) return false;
@@ -164,6 +213,7 @@
         }).bindPopup(popupHtml(item), { maxWidth: 300 });
         marker.addTo(currentMap);
         markers.set(item.id, marker);
+        showTransformer(item);
     }
 
     function refreshVisibleMarkers() {
@@ -256,12 +306,14 @@
 
     async function init() {
         try {
-            const [settlements, tiles] = await Promise.all([
+            const [settlements, tiles, transformers] = await Promise.all([
                 readAll(STORE_SETTLEMENTS),
-                readAll(STORE_SCANNED)
+                readAll(STORE_SCANNED),
+                readAll(STORE_TRANSFORMERS)
             ]);
             settlements.forEach(item => knownSettlements.set(item.id, item));
             tiles.forEach(item => scannedTiles.add(item.id));
+            transformers.forEach(item => transformerStates.set(item.id, item));
             refreshVisibleMarkers();
             setStatus("Obce: databáze připravena · " + knownSettlements.size.toLocaleString("cs-CZ") + " sídel v místní cache.");
         } catch (error) {
