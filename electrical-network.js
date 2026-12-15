@@ -82,29 +82,53 @@
     return 30;
   }
 
+  function inheritedWear(id, kind) {
+    const value = roll(kind + ":" + id);
+    return {
+      yearsWithoutMaintenance: 20 + Math.floor(value * 11),
+      conditionPercent: Math.round(22 + roll("condition:" + kind + ":" + id) * 39)
+    };
+  }
+
   async function getTransformerRecord(item) {
     const id = "transformer:" + item.id;
     let record = await getMeta(id);
     if (!record) {
+      const wear = inheritedWear(item.id, "transformer");
       record = {
-        id,
-        settlementId: item.id,
-        name: item.name,
+        id, settlementId: item.id, name: item.name,
         loadPercent: estimateLoad(item),
-        conditionPercent: 100,
-        status: "unverified",
-        createdAt: Date.now(),
-        updatedAt: Date.now()
+        conditionPercent: wear.conditionPercent,
+        yearsWithoutMaintenance: wear.yearsWithoutMaintenance,
+        status: "degraded", maintenanceHistory: [],
+        createdAt: Date.now(), updatedAt: Date.now()
       };
       await putMeta(record);
     } else {
       const loadPercent = estimateLoad(item);
+      let changed = false;
       if (record.name !== item.name || record.loadPercent !== loadPercent) {
-        record = { ...record, name: item.name, loadPercent, updatedAt: Date.now() };
-        await putMeta(record);
+        record = { ...record, name: item.name, loadPercent };
+        changed = true;
       }
+      if (record.status === "unverified" && record.conditionPercent === 100 &&
+          !record.maintenanceHistory?.length && !record.inheritedWearApplied) {
+        record = { ...record, ...inheritedWear(item.id, "transformer"), status: "degraded", inheritedWearApplied: true };
+        changed = true;
+      }
+      if (changed) { record.updatedAt = Date.now(); await putMeta(record); }
     }
     return record;
+  }
+
+  async function applyInheritedLineWear(edge) {
+    if (edge.inheritedWearApplied) return;
+    const wear = inheritedWear(edge.id, "line");
+    edge.conditionPercent = wear.conditionPercent;
+    edge.yearsWithoutMaintenance = wear.yearsWithoutMaintenance;
+    edge.inheritedWearApplied = true;
+    if (edge.status !== "red") edge.status = "orange";
+    await put(edge);
   }
   function makeEdge(parent, child) {
     const id = "v1:" + parent.id + "=>" + child.id;
@@ -116,6 +140,9 @@
       from, to, lengthKm: Number(km(from, to).toFixed(3)),
       // New links start as unverified: the real condition of the line and transformers is unknown.
       status: "orange",
+      conditionPercent: inheritedWear(id, "line").conditionPercent,
+      yearsWithoutMaintenance: inheritedWear(id, "line").yearsWithoutMaintenance,
+      inheritedWearApplied: true,
       fault: null,
       generated: true, createdAt: Date.now()
     };
@@ -276,6 +303,7 @@
     for (const edge of edges.values()) {
       const a = byId.get(edge.fromId), b = byId.get(edge.toId);
       if (!a || !b) continue;
+      await applyInheritedLineWear(edge);
       const from = { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] };
       const to = { lat: b.transformerCoordinates[0], lon: b.transformerCoordinates[1] };
       const changed = !edge.from || !edge.to ||
