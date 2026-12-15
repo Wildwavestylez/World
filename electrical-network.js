@@ -82,11 +82,26 @@
     return 30;
   }
 
+  function repairProfile(conditionPercent) {
+    if (conditionPercent >= 75) return { repairClass: "functional", repairLabel: "Funkční", repairSeconds: 0, spareParts: 0 };
+    if (conditionPercent >= 50) return { repairClass: "minor", repairLabel: "Drobná závada", repairSeconds: 10, spareParts: 0 };
+    if (conditionPercent >= 25) return { repairClass: "medium", repairLabel: "Střední závada", repairSeconds: 60, spareParts: 1 };
+    return { repairClass: "major", repairLabel: "Vážná závada", repairSeconds: 180, spareParts: 3 };
+  }
+
   function inheritedWear(id, kind) {
     const value = roll(kind + ":" + id);
+    const conditionRoll = roll("condition:" + kind + ":" + id);
+    let conditionPercent;
+    if (conditionRoll < 0.20) conditionPercent = 75 + Math.floor(conditionRoll / 0.20 * 26);
+    else if (conditionRoll < 0.50) conditionPercent = 50 + Math.floor((conditionRoll - 0.20) / 0.30 * 25);
+    else if (conditionRoll < 0.82) conditionPercent = 25 + Math.floor((conditionRoll - 0.50) / 0.32 * 25);
+    else conditionPercent = Math.floor((conditionRoll - 0.82) / 0.18 * 25);
+    conditionPercent = Math.max(0, Math.min(100, conditionPercent));
     return {
       yearsWithoutMaintenance: 20 + Math.floor(value * 11),
-      conditionPercent: Math.round(22 + roll("condition:" + kind + ":" + id) * 39)
+      conditionPercent,
+      ...repairProfile(conditionPercent)
     };
   }
 
@@ -98,9 +113,8 @@
       record = {
         id, settlementId: item.id, name: item.name,
         loadPercent: estimateLoad(item),
-        conditionPercent: wear.conditionPercent,
-        yearsWithoutMaintenance: wear.yearsWithoutMaintenance,
-        status: "degraded", maintenanceHistory: [],
+        ...wear,
+        status: "degraded", maintenanceHistory: [], inheritedWearApplied: true, wearModelVersion: 2,
         createdAt: Date.now(), updatedAt: Date.now()
       };
       await putMeta(record);
@@ -111,9 +125,9 @@
         record = { ...record, name: item.name, loadPercent };
         changed = true;
       }
-      if (record.status === "unverified" && record.conditionPercent === 100 &&
-          !record.maintenanceHistory?.length && !record.inheritedWearApplied) {
-        record = { ...record, ...inheritedWear(item.id, "transformer"), status: "degraded", inheritedWearApplied: true };
+      if ((!record.wearModelVersion || record.wearModelVersion < 2) &&
+          !record.maintenanceHistory?.length && !record.lastRepairAt) {
+        record = { ...record, ...inheritedWear(item.id, "transformer"), status: "degraded", inheritedWearApplied: true, wearModelVersion: 2 };
         changed = true;
       }
       if (changed) { record.updatedAt = Date.now(); await putMeta(record); }
@@ -124,9 +138,9 @@
   async function applyInheritedLineWear(edge) {
     if (edge.inheritedWearApplied) return;
     const wear = inheritedWear(edge.id, "line");
-    edge.conditionPercent = wear.conditionPercent;
-    edge.yearsWithoutMaintenance = wear.yearsWithoutMaintenance;
+    Object.assign(edge, wear);
     edge.inheritedWearApplied = true;
+    edge.wearModelVersion = 2;
     if (edge.status !== "red") edge.status = "orange";
     await put(edge);
   }
@@ -140,9 +154,9 @@
       from, to, lengthKm: Number(km(from, to).toFixed(3)),
       // New links start as unverified: the real condition of the line and transformers is unknown.
       status: "orange",
-      conditionPercent: inheritedWear(id, "line").conditionPercent,
-      yearsWithoutMaintenance: inheritedWear(id, "line").yearsWithoutMaintenance,
+      ...inheritedWear(id, "line"),
       inheritedWearApplied: true,
+      wearModelVersion: 2,
       fault: null,
       generated: true, createdAt: Date.now()
     };
@@ -303,7 +317,14 @@
     for (const edge of edges.values()) {
       const a = byId.get(edge.fromId), b = byId.get(edge.toId);
       if (!a || !b) continue;
-      await applyInheritedLineWear(edge);
+      if (!edge.wearModelVersion || edge.wearModelVersion < 2) {
+        if (!edge.lastRepairAt && !edge.fault?.status === "repaired") Object.assign(edge, inheritedWear(edge.id, "line"));
+        edge.wearModelVersion = 2;
+        edge.inheritedWearApplied = true;
+        await put(edge);
+      } else {
+        await applyInheritedLineWear(edge);
+      }
       const from = { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] };
       const to = { lat: b.transformerCoordinates[0], lon: b.transformerCoordinates[1] };
       const changed = !edge.from || !edge.to ||
