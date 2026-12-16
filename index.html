@@ -383,6 +383,12 @@ function renderElectricianProduction() {
     if (lineButton) lineButton.disabled = !!job;
 }
 
+setInterval(() => {
+    if (!electricianProductionState) return;
+    if (electricianProductionState.active && electricianProductionState.active.finishAt <= Date.now()) advanceElectricianProduction();
+    else renderElectricianProduction();
+}, 1000);
+
 function openElectricianBaseDialog() {
     loadElectricianWarehouse();
     loadElectricianProduction();
