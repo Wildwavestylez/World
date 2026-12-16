@@ -207,20 +207,18 @@
   }
   function init() {
     const base = readBase();
-    if (base && Array.isArray(base.coordinates)) {
-      if (!Array.isArray(base.vehicles)) base.vehicles = [];
-      if (!base.vehicles.some(vehicle => vehicle && vehicle.type === "transformer-felicia")) {
-        base.vehicles.push({
-          id: VEHICLE_ID, type: "transformer-felicia",
-          name: "Škoda Felicia – servis trafostanic", status: "parked",
-          garageId: base.id, createdAt: Date.now()
-        });
-        localStorage.setItem(BASE_KEY, JSON.stringify(base));
-      }
+    const owned = base && Array.isArray(base.vehicles) &&
+      base.vehicles.some(vehicle => vehicle && vehicle.type === "transformer-felicia" && vehicle.purchased === true);
+    if (owned && Array.isArray(base.coordinates)) {
       renderVehicle([base.coordinates[1], base.coordinates[0]]);
-      show("zaparkovaná na základně", "Automatický servis trafostanic je připraven.");
-      timer = setInterval(serviceCycle, POLL_MS);
-      serviceCycle();
+      show("zaparkovaná na základně", "Zakoupená Felicia je připravena k automatickému servisu trafostanic.");
+      if (!timer) {
+        timer = setInterval(serviceCycle, POLL_MS);
+        serviceCycle();
+      }
+    } else {
+      if (marker && typeof map !== "undefined") { map.removeLayer(marker); marker = null; }
+      if (timer) { clearInterval(timer); timer = null; }
     }
   }
   window.WorldElectricianFelicia = {
@@ -230,6 +228,10 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
   else init();
   setInterval(() => {
-    if (!timer && readBase()) init();
+    const base = readBase();
+    const owned = base && Array.isArray(base.vehicles) &&
+      base.vehicles.some(vehicle => vehicle && vehicle.type === "transformer-felicia" && vehicle.purchased === true);
+    if (owned && !timer) init();
+    else if (!owned && timer) init();
   }, 5000);
 })();
