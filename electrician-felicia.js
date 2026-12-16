@@ -58,10 +58,17 @@
       html: '<div style="font-size:29px;line-height:32px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚗⚡</div>',
       iconSize: [42, 36], iconAnchor: [21, 18]
     });
-    if (!marker) marker = L.marker([point[1], point[0]], {
-      icon, interactive: false, zIndexOffset: 1150, title: "Škoda Felicia – servis trafostanic"
-    }).addTo(map);
-    else marker.setLatLng([point[1], point[0]]);
+    if (!marker) {
+      marker = L.marker([point[1], point[0]], {
+        icon, interactive: true, zIndexOffset: 1150, title: "Škoda Felicia – servis trafostanic"
+      });
+      marker.bindPopup("<b>🚗 Škoda Felicia</b><br>Servisní vůz elektrikářské základny.");
+    } else {
+      marker.setLatLng([point[1], point[0]]);
+    }
+    // Other map systems may redraw or clear layers. Reattach the same marker
+    // instead of leaving a live vehicle with an invisible, detached marker.
+    if (typeof map !== "undefined" && map && !map.hasLayer(marker)) marker.addTo(map);
   }
   function distance(a, b) {
     const rad = x => x * Math.PI / 180;
@@ -77,7 +84,7 @@
       const from = coords[i - 1], to = coords[i];
       const fromKey = route.keys && route.keys[i - 1];
       const toKey = route.keys && route.keys[i];
-      let speed = window.WorldRoads.getVehicleSpeed("multicar", fromKey, toKey);
+      let speed = window.WorldRoads.getVehicleSpeed("felicia", fromKey, toKey);
       if (!Number.isFinite(speed) || speed <= 0) speed = 12 / 3.6;
       const duration = Math.max(180, distance(from, to) / speed * 1000);
       const started = performance.now();
