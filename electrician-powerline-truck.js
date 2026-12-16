@@ -35,12 +35,31 @@
     vehicle.updatedAt = Date.now();
     localStorage.setItem(BASE_KEY, JSON.stringify(base));
   }
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, ch => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+  function cargoCount() {
+    const vehicle = getVehicle(readBase());
+    return Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle && vehicle.cargoParts) || 0)));
+  }
+  function updateMarkerPopup(status, task) {
+    if (!marker) return;
+    marker.setPopupContent(
+      "<b>🚛 Servisní auto – opravy elektrického vedení</b><br>" +
+      "Stav: " + escapeHtml(status) + "<br>" +
+      "Součástky v nákladu: <b>" + cargoCount() + "/" + CARGO_CAPACITY + " ks</b><br>" +
+      escapeHtml(task || "")
+    );
+  }
   function show(status, task) {
     const a = document.getElementById("electricianPowerLineTruckStatus");
     const b = document.getElementById("electricianPowerLineTruckTask");
     if (a) a.textContent = "🚛 Servisní auto vedení: " + status;
-    if (b) b.textContent = task || "";
+    if (b) b.textContent = (task || "") + " · Součástky v nákladu: " + cargoCount() + "/" + CARGO_CAPACITY + " ks.";
     saveVehicle(status, task);
+    updateMarkerPopup(status, task);
   }
   function renderVehicle(point) {
     const icon = L.divIcon({
@@ -48,10 +67,13 @@
       html: '<div style="font-size:30px;line-height:34px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚛⚡</div>',
       iconSize: [44, 38], iconAnchor: [22, 19]
     });
-    if (!marker) marker = L.marker([point[1], point[0]], {
-      icon, interactive: false, zIndexOffset: 1160, title: "Servisní auto elektrického vedení"
-    }).addTo(map);
-    else marker.setLatLng([point[1], point[0]]);
+    if (!marker) {
+      marker = L.marker([point[1], point[0]], {
+        icon, interactive: true, zIndexOffset: 1160, title: "Servisní auto elektrického vedení"
+      }).addTo(map);
+      marker.bindPopup("<b>🚛 Servisní auto – opravy elektrického vedení</b>");
+    } else marker.setLatLng([point[1], point[0]]);
+    if (typeof map !== "undefined" && map && !map.hasLayer(marker)) marker.addTo(map);
   }
   function distance(a, b) {
     const rad = x => x * Math.PI / 180;
@@ -213,8 +235,9 @@
       latestVehicle.lastRepairFault = target.lineFaultType;
       localStorage.setItem(BASE_KEY, JSON.stringify(latestBase));
       updateWarehouseDisplay();
-      show("oprava dokončena", target.lineFaultLabel + " · spotřebováno " + job.parts +
-        " ks · kufr " + latestVehicle.cargoParts + "/" + CARGO_CAPACITY + ".");
+      const sectionName = [target.fromName, target.toName].filter(Boolean).join(" → ");
+      show("oprava dokončena", (sectionName ? "Úsek: " + sectionName + " · " : "") +
+        target.lineFaultLabel + " · spotřebováno " + job.parts + " ks.");
       await returnHome(basePoint, position);
     } catch (error) {
       console.warn("SERVISNÍ AUTO ELEKTRICKÉHO VEDENÍ:", error);
