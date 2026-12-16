@@ -70,9 +70,11 @@
     if (!marker) {
       marker = L.marker([point[1], point[0]], {
         icon, interactive: true, zIndexOffset: 1160, title: "Servisní auto elektrického vedení"
-      }).addTo(map);
+      });
       marker.bindPopup("<b>🚛 Servisní auto – opravy elektrického vedení</b>");
     } else marker.setLatLng([point[1], point[0]]);
+    // Attach defensively after map initialization and reattach if another
+    // map layer refresh detached the live vehicle marker.
     if (typeof map !== "undefined" && map && !map.hasLayer(marker)) marker.addTo(map);
   }
   function distance(a, b) {
@@ -108,10 +110,8 @@
     return true;
   }
   function routeBetween(fromLatLon, toLatLon) {
-    return window.WorldRoads.getRoute(
-      [fromLatLon[1], fromLatLon[0]],
-      [toLatLon[1], toLatLon[0]]
-    );
+    // WorldRoads.getRoute accepts [lat, lon] locations, as used by Felicia.
+    return window.WorldRoads.getRoute(fromLatLon, toLatLon);
   }
   function faultPoint(edge) {
     if (edge.fault && Number.isFinite(Number(edge.fault.lat)) && Number.isFinite(Number(edge.fault.lon))) {
