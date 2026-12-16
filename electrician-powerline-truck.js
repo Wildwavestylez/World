@@ -164,17 +164,17 @@
       '<div>⚡ Součástky pro opravu transformátorů: <b>' + fmt(stock.transformerParts) + ' ks</b></div>' +
       '<div>🛠️ Součástky pro opravu elektrického vedení: <b>' + fmt(stock.powerLineParts) + ' ks</b></div>';
   }
-  async function returnHome(basePoint, fromPoint) {
+  async function returnHome(basePoint, fromPoint, completedTask) {
     const route = routeBetween(fromPoint, basePoint);
     if (!route) {
       show("čeká na cestu zpět", "Silniční síť zatím neobsahuje průjezdnou trasu k základně.");
       return false;
     }
-    show("vrací se na základnu", "Oprava dokončena. Servisní auto jede zpět do areálu.");
+    show("vrací se na základnu", (completedTask ? completedTask + " " : "Oprava dokončena. ") + "Servisní auto jede zpět do areálu.");
     await animate(route);
     position = null;
     renderVehicle([basePoint[1], basePoint[0]]);
-    show("zaparkované na základně", "Čeká na další poruchu elektrického vedení.");
+    show("zaparkované na základně", (completedTask ? completedTask + " " : "") + "Čeká na další poruchu elektrického vedení.");
     return true;
   }
   async function serviceCycle() {
@@ -238,7 +238,8 @@
       const sectionName = [target.fromName, target.toName].filter(Boolean).join(" → ");
       show("oprava dokončena", (sectionName ? "Úsek: " + sectionName + " · " : "") +
         target.lineFaultLabel + " · spotřebováno " + job.parts + " ks.");
-      await returnHome(basePoint, position);
+      await returnHome(basePoint, position, "Poslední oprava úseku: " +
+        [target.fromName, target.toName].filter(Boolean).join(" → ") + ".");
     } catch (error) {
       console.warn("SERVISNÍ AUTO ELEKTRICKÉHO VEDENÍ:", error);
       show("čeká", "Výjezd se nepodařilo dokončit: " + (error.message || "neznámá chyba"));
