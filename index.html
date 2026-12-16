@@ -75,6 +75,45 @@
             #info { font-size: 13px; padding: 8px 10px; }
             .leaflet-control-zoom a { width: 40px !important; height: 40px !important; line-height: 40px !important; }
         }
+        /* Electrician base dialog: fit the viewport and scroll inside the panel. */
+        #electricianBaseDialog {
+            overflow: hidden;
+            overscroll-behavior: contain;
+            touch-action: pan-y;
+        }
+        #electricianBaseDialogCard {
+            width: min(480px, 100%);
+            max-height: 88vh;
+            max-height: 88dvh;
+            overflow-x: hidden;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior-y: contain;
+            touch-action: pan-y;
+            box-sizing: border-box;
+        }
+        #electricianBaseDialogHeader {
+            position: sticky;
+            top: -18px;
+            z-index: 2;
+            padding: 18px 0 10px;
+            margin: -18px 0 10px;
+            background: #fff;
+        }
+        @media (max-width: 700px) {
+            #electricianBaseDialog { padding: 8px !important; }
+            #electricianBaseDialogCard {
+                max-height: 94vh;
+                max-height: 94dvh;
+                padding: 14px !important;
+                border-radius: 12px;
+            }
+            #electricianBaseDialogHeader {
+                top: -14px;
+                padding-top: 14px;
+                margin-top: -14px;
+            }
+        }
     </style>
 </head>
 <body>
@@ -120,8 +159,8 @@
         </div>
     </div>
     <div id="electricianBaseDialog" role="dialog" aria-modal="true" aria-labelledby="electricianBaseDialogTitle" onclick="if(event.target===this)closeElectricianBaseDialog()" style="position:fixed;inset:0;z-index:2200;display:none;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;background:rgba(10,18,28,.68);font-family:Arial,sans-serif">
-        <div style="width:min(480px,100%);background:#fff;border-radius:16px;padding:18px;box-sizing:border-box;box-shadow:0 16px 48px #0005">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="electricianBaseDialogTitle" style="margin:0">⚡ Elektrikářská základna</h2><button type="button" onclick="closeElectricianBaseDialog()" style="padding:8px 12px;border:0;border-radius:8px">✕</button></div>
+        <div id="electricianBaseDialogCard" style="width:min(480px,100%);background:#fff;border-radius:16px;padding:18px;box-sizing:border-box;box-shadow:0 16px 48px #0005">
+            <div id="electricianBaseDialogHeader" style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="electricianBaseDialogTitle" style="margin:0">⚡ Elektrikářská základna</h2><button type="button" onclick="closeElectricianBaseDialog()" style="padding:8px 12px;border:0;border-radius:8px">✕</button></div>
             <p id="electricianBaseFleetStatus" style="font-size:14px;color:#46515c">Zatím nemáš sběrné vozidlo.</p>
             <div id="scrapCollectionStatus" aria-live="polite" style="margin:-4px 0 12px;padding:9px 10px;border-radius:8px;background:#eef3f6;color:#46515c;font-size:12px;line-height:1.45">Svoz šrotu čeká na sběrnou Multikáru a načtené silnice.</div>
             <section style="padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
