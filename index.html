@@ -163,19 +163,19 @@
             <div id="electricianBaseDialogHeader" style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="electricianBaseDialogTitle" style="margin:0">⚡ Elektrikářská základna</h2><button type="button" onclick="closeElectricianBaseDialog()" style="padding:8px 12px;border:0;border-radius:8px">✕</button></div>
             <p id="electricianBaseFleetStatus" style="font-size:14px;color:#46515c">Zatím nemáš sběrné vozidlo.</p>
             <div id="scrapCollectionStatus" aria-live="polite" style="margin:-4px 0 12px;padding:9px 10px;border-radius:8px;background:#eef3f6;color:#46515c;font-size:12px;line-height:1.45">Svoz šrotu čeká na sběrnou Multikáru a načtené silnice.</div>
-            <section style="padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+            <section id="scrapMulticarOffer" style="padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
                 <div style="font-weight:700">🚚 Sběrná Multikára</div>
                 <div style="font-size:13px;color:#536273;margin:6px 0">Vozidlo určené pro budoucí svoz železného šrotu. Zatím bude zaparkované v areálu základny.</div>
                 <button id="buyScrapMulticarButton" type="button" onclick="buyScrapMulticar()" style="width:100%;padding:12px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Multikáru – 1 000 Kč</button>
             </section>
-            <section style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+            <section id="electricianFeliciaOffer" style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
                 <div style="font-weight:700">🚗 Škoda Felicia – servis trafostanic</div>
                 <div id="electricianFeliciaStatus" style="font-size:13px;color:#536273;margin-top:6px">Felicia zatím není zakoupená.</div>
                 <div id="electricianFeliciaTask" style="font-size:12px;color:#66717d;margin-top:4px">Servisní vůz bude automaticky vyjíždět k porouchaným transformátorům a používat součástky ze skladu.</div>
                 <button id="buyElectricianFeliciaButton" type="button" onclick="buyElectricianFelicia()" style="width:100%;padding:12px;margin-top:9px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Felicii – 5 000 Kč</button>
                 <div style="font-size:11px;color:#7a8490;margin-top:7px">Malá oprava: 10 s / 300 Kč · střední: 1 min / 600 Kč · velká: 3 min / 1 000 Kč. Spotřeba součástek: malá 0 ks · střední 1 ks · velká 3 ks. Opravuje pouze trafostanice, nikoliv elektrické vedení.</div>
             </section>
-            <section style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+            <section id="electricianPowerLineTruckOffer" style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
                 <div style="font-weight:700">🚛 Servisní auto – opravy elektrického vedení</div>
                 <div id="electricianPowerLineTruckStatus" style="font-size:13px;color:#536273;margin-top:6px">Servisní auto zatím není zakoupené.</div>
                 <div id="electricianPowerLineTruckTask" style="font-size:12px;color:#66717d;margin-top:4px">Po zakoupení bude automaticky vyjíždět k poruchám vedení. Kapacita 10 součástek pro elektrické vedení.</div>
@@ -471,6 +471,8 @@ function renderElectricianBaseFleet() {
     if(!electricianBaseState) return;
     if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
     const vehicle=electricianBaseState.vehicles.find(v=>v.type==="scrap-multicar");
+    const multicarOffer=document.getElementById("scrapMulticarOffer");
+    if(multicarOffer) multicarOffer.style.display=vehicle?"none":"";
     const status=document.getElementById("electricianBaseFleetStatus");
     const button=document.getElementById("buyScrapMulticarButton");
     if(status) status.textContent=vehicle
@@ -482,6 +484,8 @@ function renderElectricianBaseFleet() {
         button.style.opacity=vehicle?".65":"1";
     }
     const felicia=electricianBaseState.vehicles.find(v=>v.type==="transformer-felicia"&&v.purchased===true);
+    const feliciaOffer=document.getElementById("electricianFeliciaOffer");
+    if(feliciaOffer) feliciaOffer.style.display=felicia?"none":"";
     const feliciaStatus=document.getElementById("electricianFeliciaStatus");
     const feliciaTask=document.getElementById("electricianFeliciaTask");
     const feliciaButton=document.getElementById("buyElectricianFeliciaButton");
@@ -497,6 +501,8 @@ function renderElectricianBaseFleet() {
         feliciaButton.style.opacity=felicia?".65":"1";
     }
     const powerLineTruck=electricianBaseState.vehicles.find(v=>v.type==="powerline-truck"&&v.purchased===true);
+    const powerLineTruckOffer=document.getElementById("electricianPowerLineTruckOffer");
+    if(powerLineTruckOffer) powerLineTruckOffer.style.display=powerLineTruck?"none":"";
     const powerLineStatus=document.getElementById("electricianPowerLineTruckStatus");
     const powerLineTask=document.getElementById("electricianPowerLineTruckTask");
     if(powerLineStatus) powerLineStatus.textContent=powerLineTruck
