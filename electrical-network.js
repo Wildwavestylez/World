@@ -216,10 +216,10 @@
   }
   function ensureElectricalPane() {
     if (!mapRef) return;
-    if (!mapRef.getPane("worldElectricalNetworkPane")) {
-      const pane = mapRef.createPane("worldElectricalNetworkPane");
-      pane.style.zIndex = "450";
-    }
+    let pane = mapRef.getPane("worldElectricalNetworkPane");
+    if (!pane) pane = mapRef.createPane("worldElectricalNetworkPane");
+    // Keep the network above territory polygons (overlayPane: 400), but below markers.
+    pane.style.zIndex = "450";
   }
   function lineStyle(edge) {
     const status = statusOf(edge);
@@ -241,15 +241,33 @@
       "<br><b>Stav:</b> " + label +
       "<br><small>Schematická herní trasa, nikoli skutečné vedení OSM.</small>";
   }
+  function hasCoordinates(point) {
+    return point && Number.isFinite(Number(point.lat)) && Number.isFinite(Number(point.lon));
+  }
   function draw(edge, byId) {
     if (!mapRef) return;
     ensureElectricalPane();
     const a = byId.get(edge.fromId), b = byId.get(edge.toId);
-    if (!a || !b) return;
-    const from = edge.from || { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] };
-    const to = edge.to || { lat: b.transformerCoordinates[0], lon: b.transformerCoordinates[1] };
+    if (!a || !b || !Array.isArray(a.transformerCoordinates) || !Array.isArray(b.transformerCoordinates)) return;
+
+    // Stored legacy endpoints may be absent or malformed; use current transformer positions.
+    const from = hasCoordinates(edge.from)
+      ? { lat: Number(edge.from.lat), lon: Number(edge.from.lon) }
+      : { lat: Number(a.transformerCoordinates[0]), lon: Number(a.transformerCoordinates[1]) };
+    const to = hasCoordinates(edge.to)
+      ? { lat: Number(edge.to.lat), lon: Number(edge.to.lon) }
+      : { lat: Number(b.transformerCoordinates[0]), lon: Number(b.transformerCoordinates[1]) };
+    if (![from.lat, from.lon, to.lat, to.lon].every(Number.isFinite)) return;
     const positions = [[from.lat, from.lon], [to.lat, to.lon]];
     let line = lines.get(edge.id);
+
+    // Leaflet's setStyle() cannot change a layer's pane. Recreate older lines
+    // that were originally added to overlayPane so they cannot be covered by polygons.
+    if (line && line.options && line.options.pane !== "worldElectricalNetworkPane") {
+      if (mapRef.hasLayer(line)) mapRef.removeLayer(line);
+      lines.delete(edge.id);
+      line = null;
+    }
     if (!line) {
       line = L.polyline(positions, lineStyle(edge));
       line.addTo(mapRef);
@@ -259,13 +277,17 @@
       line.setStyle(lineStyle(edge));
     }
     line.bindPopup(popupHtml(edge));
+
     const status = statusOf(edge);
     const shouldShowFault = status === "red" || status === "orange";
     let marker = faults.get(edge.id);
     if (shouldShowFault) {
-      const point = edge.fault || { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2 };
-      if (!marker) {
-        const icon = L.divIcon({
+      // Old line-fault records can contain only {status:"unrepaired"}.
+      // Never pass missing coordinates to Leaflet: place the marker at line midpoint.
+      const point = hasCoordinates(edge.fault)
+        ? { lat: Number(edge.fault.lat), lon: Number(edge.fault.lon) }
+        : { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2 };
+      const icon = L.divIcon({
         className: "world-power-fault",
         html: '<div style="width:27px;height:27px;border:2px solid white;border-radius:50%;background:' +
           (status === "red" ? "#b83232" : "#d97706") +
@@ -273,21 +295,26 @@
         iconSize: [31, 31], iconAnchor: [15, 15]
       });
       if (!marker) {
-        marker = L.marker([point.lat, point.lon], { pane: "markerPane", icon, title: edge.lineFaultLabel || "Porucha elektrického vedení", zIndexOffset: 700 });
+        marker = L.marker([point.lat, point.lon], {
+          pane: "markerPane", icon,
+          title: edge.lineFaultLabel || "Porucha elektrického vedení",
+          zIndexOffset: 700
+        });
         faults.set(edge.id, marker);
+        marker.addTo(mapRef);
       } else {
         marker.setLatLng([point.lat, point.lon]);
         marker.setIcon(icon);
-      }
-      marker.addTo(mapRef);
-        faults.set(edge.id, marker);
-      } else {
-        marker.setLatLng([point.lat, point.lon]);
+        if (!mapRef.hasLayer(marker)) marker.addTo(mapRef);
       }
       marker.bindPopup("<b>⚠️ Porucha elektrického vedení</b><br>" +
-        safe(edge.fromName) + " – " + safe(edge.toName) + "<br><b>" + safe(edge.lineFaultLabel || "Porucha vedení") + "</b><br>Čeká na opravu · " + Number(edge.lineRepairSeconds || 0) + " s · " + Number(edge.lineSpareParts || 0) + " součástek<br><small>Herně generovaná porucha.</small>");
+        safe(edge.fromName) + " – " + safe(edge.toName) + "<br><b>" +
+        safe(edge.lineFaultLabel || "Porucha vedení") + "</b><br>Čeká na opravu · " +
+        Number(edge.lineRepairSeconds || 0) + " s · " +
+        Number(edge.lineSpareParts || 0) +
+        " součástek<br><small>Herně generovaná porucha.</small>");
     } else if (marker) {
-      mapRef.removeLayer(marker);
+      if (mapRef.hasLayer(marker)) mapRef.removeLayer(marker);
       faults.delete(edge.id);
     }
   }
