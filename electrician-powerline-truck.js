@@ -7,6 +7,7 @@
   const VEHICLE_ID = "electrician-powerline-truck-1";
   const POLL_MS = 7000;
   const CARGO_CAPACITY = 10;
+  const PARKED_VISUAL_OFFSET = 0.00012;
   let busy = false, marker = null, position = null, timer = null;
 
   const readJson = key => {
@@ -61,18 +62,21 @@
     saveVehicle(status, task);
     updateMarkerPopup(status, task);
   }
-  function renderVehicle(point) {
+  function renderVehicle(point, parked = false) {
+    const displayPoint = parked
+      ? [point[0] + PARKED_VISUAL_OFFSET, point[1] + PARKED_VISUAL_OFFSET]
+      : point;
     const icon = L.divIcon({
       className: "electrician-powerline-truck-marker",
       html: '<div style="font-size:30px;line-height:34px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚛⚡</div>',
       iconSize: [44, 38], iconAnchor: [22, 19]
     });
     if (!marker) {
-      marker = L.marker([point[1], point[0]], {
+      marker = L.marker([displayPoint[1], displayPoint[0]], {
         icon, interactive: true, zIndexOffset: 1160, title: "Servisní auto elektrického vedení"
       });
       marker.bindPopup("<b>🚛 Servisní auto – opravy elektrického vedení</b>");
-    } else marker.setLatLng([point[1], point[0]]);
+    } else marker.setLatLng([displayPoint[1], displayPoint[0]]);
     // Attach defensively after map initialization and reattach if another
     // map layer refresh detached the live vehicle marker.
     if (typeof map !== "undefined" && map && !map.hasLayer(marker)) marker.addTo(map);
@@ -173,7 +177,7 @@
     show("vrací se na základnu", (completedTask ? completedTask + " " : "Oprava dokončena. ") + "Servisní auto jede zpět do areálu.");
     await animate(route);
     position = null;
-    renderVehicle([basePoint[1], basePoint[0]]);
+    renderVehicle([basePoint[1], basePoint[0]], true);
     show("zaparkované na základně", (completedTask ? completedTask + " " : "") + "Čeká na další poruchu elektrického vedení.");
     return true;
   }
@@ -193,7 +197,7 @@
       if (!candidates.length) {
         if (position) await returnHome(basePoint, position);
         else {
-          renderVehicle([basePoint[1], basePoint[0]]);
+          renderVehicle([basePoint[1], basePoint[0]], true);
           show("zaparkované na základně", cargoParts < 1
             ? "Kufr je prázdný. Ve skladu nejsou součástky pro opravu vedení."
             : "Žádná dostupná porucha vedení nevyžaduje opravu s aktuální zásobou. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
@@ -268,6 +272,7 @@
   }
   window.WorldElectricianPowerLineTruck = {
     run: serviceCycle,
+    refresh: init,
     getStatus: () => ({ busy, position: position && position.slice(), capacity: CARGO_CAPACITY })
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
