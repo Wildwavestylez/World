@@ -66,7 +66,7 @@
     for (let i = 1; i < coords.length; i++) {
       const from = coords[i - 1], to = coords[i];
       const fromKey = route.keys && route.keys[i - 1], toKey = route.keys && route.keys[i];
-      let speed = window.WorldRoads.getVehicleSpeed("multicar", fromKey, toKey);
+      let speed = window.WorldRoads.getVehicleSpeed("liaz", fromKey, toKey);
       if (!Number.isFinite(speed) || speed <= 0) speed = 12 / 3.6;
       const duration = Math.max(180, distance(from, to) / speed * 1000);
       const started = performance.now();
