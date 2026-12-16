@@ -699,7 +699,7 @@
             if (claimedSegments.has(job.segment.id)) return;
             claimedSegments.add(job.segment.id);
             claimedId = job.segment.id;
-            renderVehicleMarker(origin.node.point, job.path.coordinates[1]);
+            renderVehicleMarker(job.path.coordinates[0], job.path.coordinates[1]);
             updateVehiclePanel("na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
             await animateVehicleAlong(job.path);
             vehiclePosition = [job.target.point[1], job.target.point[0]];
@@ -819,7 +819,7 @@
             if (claimedSegments.has(job.segment.id)) return;
             claimedSegments.add(job.segment.id);
             claimedId = job.segment.id;
-            renderLiazMarker(origin.node.point, vehicleId);
+            renderLiazMarker(job.path.coordinates[0], vehicleId);
             updateLiazPanel(vehicleId, "na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
             await animateLiazAlong(job.path, vehicleId);
             liazPositions.set(vehicleId, [job.target.point[1], job.target.point[0]]);
@@ -896,7 +896,7 @@
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
-            claimedSegments.add(job.segment.id);claimedId=job.segment.id;renderFinisherMarker(origin.node.point,vehicleId);
+            claimedSegments.add(job.segment.id);claimedId=job.segment.id;renderFinisherMarker(job.path.coordinates[0],vehicleId);
             await animateFinisherAlong(job.path,vehicleId);
             finisherPositions.set(vehicleId,[job.target.point[1],job.target.point[0]]);
             const cost=Math.max(1,Math.ceil(job.segment.lengthM/SEGMENT_LENGTH_M*FINISHER_COST_PER_200M));
@@ -945,7 +945,7 @@
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
-            claimedSegments.add(job.segment.id);claimedId=job.segment.id;renderModernFinisherMarker(origin.node.point,vehicleId);
+            claimedSegments.add(job.segment.id);claimedId=job.segment.id;renderModernFinisherMarker(job.path.coordinates[0],vehicleId);
             await animateModernFinisherAlong(job.path,vehicleId);
             modernFinisherPositions.set(vehicleId,[job.target.point[1],job.target.point[0]]);
             const cost=Math.max(1,Math.ceil(job.segment.lengthM/SEGMENT_LENGTH_M*MODERN_FINISHER_COST_PER_200M));
