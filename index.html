@@ -116,6 +116,17 @@
             <div style="margin-top:12px;font-size:11px;color:#7a8490">Každé vozidlo má vlastní stav a automatický pracovní cyklus. Kapacita garáže určuje počet parkovacích míst.</div>
         </div>
     </div>
+    <div id="electricianBaseDialog" role="dialog" aria-modal="true" aria-labelledby="electricianBaseDialogTitle" onclick="if(event.target===this)closeElectricianBaseDialog()" style="position:fixed;inset:0;z-index:2200;display:none;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;background:rgba(10,18,28,.68);font-family:Arial,sans-serif">
+        <div style="width:min(480px,100%);background:#fff;border-radius:16px;padding:18px;box-sizing:border-box;box-shadow:0 16px 48px #0005">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="electricianBaseDialogTitle" style="margin:0">⚡ Elektrikářská základna</h2><button type="button" onclick="closeElectricianBaseDialog()" style="padding:8px 12px;border:0;border-radius:8px">✕</button></div>
+            <p id="electricianBaseFleetStatus" style="font-size:14px;color:#46515c">Zatím nemáš sběrné vozidlo.</p>
+            <section style="padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+                <div style="font-weight:700">🚚 Sběrná Multikára</div>
+                <div style="font-size:13px;color:#536273;margin:6px 0">Vozidlo určené pro budoucí svoz železného šrotu. Zatím bude zaparkované v areálu základny.</div>
+                <button id="buyScrapMulticarButton" type="button" onclick="buyScrapMulticar()" style="width:100%;padding:12px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Multikáru – 1 000 Kč</button>
+            </section>
+        </div>
+    </div>
     <div id="startLocationPanel" role="dialog" aria-modal="true" aria-labelledby="startLocationTitle">
         <div id="startLocationCard">
             <h2 id="startLocationTitle" style="margin:0 0 8px">🌍 Kde začne tvoje expanze?</h2>
@@ -207,9 +218,52 @@ function renderElectricianBase() {
     }
     const icon = L.divIcon({ className:"electrician-base-marker", html:'<div style="font-size:30px;text-shadow:0 1px 3px #fff">🏭⚡</div>', iconSize:[48,38], iconAnchor:[24,30] });
     electricianBaseMarker = L.marker(electricianBaseState.coordinates,{icon,title:"Elektrikářská základna",zIndexOffset:650}).addTo(map);
-    electricianBaseMarker.bindPopup("<b>⚡ Elektrikářská základna</b><br>Opuštěný areál převzatý do správy.<br><small>Sklad a dílna zatím nejsou aktivní.</small>");
+    electricianBaseMarker.bindPopup("<b>⚡ Elektrikářská základna</b><br>Opuštěný areál převzatý do správy.<br>Kliknutím otevřeš správu základny.");
     if (status) status.textContent = "Základna je umístěna na mapě.";
-    if (button) { button.disabled = true; button.textContent = "⚡ Základna už je koupená"; }
+    if (button) { button.disabled = true; button.textContent = "⚡ Otevřít elektrikářskou základnu"; button.onclick = openElectricianBaseDialog; }
+    electricianBaseMarker.bindPopup("<b>⚡ Elektrikářská základna</b><br>Opuštěný areál převzatý do správy.<br>Kliknutím otevřeš správu základny.");
+    electricianBaseMarker.off("click");
+    electricianBaseMarker.on("click", openElectricianBaseDialog);
+}
+
+function openElectricianBaseDialog() {
+    renderElectricianBaseFleet();
+    const dialog=document.getElementById("electricianBaseDialog");
+    if(dialog) dialog.style.display="flex";
+}
+function closeElectricianBaseDialog() {
+    const dialog=document.getElementById("electricianBaseDialog");
+    if(dialog) dialog.style.display="none";
+}
+function renderElectricianBaseFleet() {
+    if(!electricianBaseState) return;
+    if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
+    const vehicle=electricianBaseState.vehicles.find(v=>v.type==="scrap-multicar");
+    const status=document.getElementById("electricianBaseFleetStatus");
+    const button=document.getElementById("buyScrapMulticarButton");
+    if(status) status.textContent=vehicle
+        ? "Ve vozovém parku: "+vehicle.name+" · "+(vehicle.status==="deployed"?"v terénu":"zaparkovaná v základně")+". Sběr šrotu bude aktivován v další etapě."
+        : "Zatím nemáš sběrné vozidlo.";
+    if(button) {
+        button.disabled=!!vehicle;
+        button.textContent=vehicle?"Multikára už je koupená":"Koupit Multikáru – 1 000 Kč";
+        button.style.opacity=vehicle?".65":"1";
+    }
+    localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
+}
+function buyScrapMulticar() {
+    if(!electricianBaseState) return;
+    if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
+    if(electricianBaseState.vehicles.some(v=>v.type==="scrap-multicar")) return;
+    if(typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(1000)) {
+        alert("Na sběrnou Multikáru potřebuješ 1 000 Kč."); return;
+    }
+    electricianBaseState.vehicles.push({
+        id:"electrician-scrap-multicar-1",type:"scrap-multicar",name:"Sběrná Multikára",
+        status:"parked",garageId:electricianBaseState.id,createdAt:Date.now()
+    });
+    localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
+    renderElectricianBaseFleet();
 }
 function beginElectricianBasePlacement() {
     if (electricianBaseState) { alert("Elektrikářskou základnu už vlastníš."); return; }
@@ -922,7 +976,7 @@ if (baseState) {
 } else if (!awaitingStartingLocation) {
     setTimeout(beginBasePlacement, 250);
 }
-if (electricianBaseState) renderElectricianBase();
+if (electricianBaseState) { renderElectricianBase(); renderElectricianBaseFleet(); }
 
 function startExpansionWave(points) {
     if (!points.length) return;
