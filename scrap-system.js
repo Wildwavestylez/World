@@ -24,4 +24,5 @@ async function refresh(){if(busy||!mapRef||!window.WorldRoads||!window.WorldSett
 async function init(){try{mapRef=map;(await readAll()).forEach(x=>records.set(x.id,x));await refresh();}catch(e){console.warn("WORLD SCRAP init:",e);}}
 window.WorldScrap={refresh};
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
+setInterval(refresh,10000);
 })();
