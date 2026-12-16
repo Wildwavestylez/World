@@ -164,7 +164,7 @@
     if (!vehicle) return 0;
     const warehouse = readWarehouse();
     const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
-    const needed = Math.max(0, Math.floor(Number(requiredParts) || 0) - carried);
+    const needed = Number(requiredParts) > 0 ? free : 0;
     const free = CARGO_CAPACITY - carried;
     const available = Math.max(0, Math.floor(Number(warehouse.transformerParts) || 0));
     const loaded = Math.min(free, available, needed);
@@ -241,6 +241,7 @@
       const currentVehicle = getVehicle(readBase());
       let cargoParts = Math.max(0, Math.min(CARGO_CAPACITY,
         Math.floor(Number(currentVehicle && currentVehicle.cargoParts) || 0)));
+      const currentPoint = position ? position.slice() : basePoint.slice();
       const state = window.WorldElectricalNetwork.getState();
       if (!state || !Array.isArray(state.settlements) || !state.settlements.length) {
         updateWarehouseDisplay();
@@ -250,7 +251,7 @@
       const warehouseBeforeDispatch = readWarehouse();
       const availableForDispatch = cargoParts +
         Math.max(0, Math.floor(Number(warehouseBeforeDispatch.transformerParts) || 0));
-      const candidates = candidatesFor(basePoint, state, Math.min(CARGO_CAPACITY, availableForDispatch));
+      const candidates = candidatesFor(currentPoint, state, Math.min(CARGO_CAPACITY, availableForDispatch));
       if (!candidates.length) {
         updateWarehouseDisplay();
         if (position) await returnHome(basePoint, position);
@@ -266,11 +267,16 @@
 
       const job = candidates[0];
       const target = job.settlement;
-      // Do not move any stock unless this exact repair needs spare parts.
-      // Load only the missing quantity for this job, up to the 5-part capacity.
-      if (job.parts > cargoParts) {
-        cargoParts = loadCargoAtBase(base, job.parts);
+      // If the car has used its current stock, return to the base before loading.
+      if (job.parts > cargoParts && position) {
+        show("vrací se na základnu", "Pro další opravu " + target.name +
+          " je potřeba doplnit součástky. Felicia veze " + cargoParts + "/" + CARGO_CAPACITY + " ks.");
+        await returnHome(basePoint, position);
+        return;
       }
+      // When a parts-consuming job is available at base, fill the remaining
+      // capacity once so the car can service several nearby transformers per trip.
+      if (job.parts > cargoParts) cargoParts = loadCargoAtBase(base, job.parts);
       updateWarehouseDisplay();
       if (cargoParts < job.parts) {
         show("čeká na součástky", "Pro opravu " + target.name + " chybí " +
@@ -321,9 +327,12 @@
       latestVehicle.lastRepairAt = Date.now();
       localStorage.setItem(BASE_KEY, JSON.stringify(latestBase));
       updateWarehouseDisplay();
-      show("oprava dokončena", "Cíl: trafostanice " + target.name + " · " + job.label + " oprava hotová · " +
-        job.cost.toLocaleString("cs-CZ") + " Kč · spotřebováno " + job.parts + " ks.");
-      await returnHome(basePoint, position, "Poslední oprava: trafostanice " + target.name + ".");
+      show("oprava dokončena", "Cíl: trafostanice " + target.name + " · " + job.label +
+        " oprava hotová · " + job.cost.toLocaleString("cs-CZ") + " Kč · spotřebováno " +
+        job.parts + " ks. Felicia pokračuje z tohoto místa k další opravě.");
+      // Keep the car at the repaired transformer. The next poll starts from
+      // this position and selects the nearest remaining job, returning home
+      // only when the current load is exhausted or no reachable jobs remain.
     } catch (error) {
       console.warn("ELEKTRIKÁŘSKÁ FELICIA:", error);
       show("čeká", "Výjezd se nepodařilo dokončit: " + (error.message || "neznámá chyba"));
