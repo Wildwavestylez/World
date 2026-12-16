@@ -1029,7 +1029,17 @@
     }
 
     window.WorldRoads = {
-        getSegments() { return Array.from(segmentObjects.values()).map(segment => ({ id: segment.id, highway: segment.highway, coordinates: segment.coordinates.map(point => point.slice()), lengthM: segment.lengthM })); }
+        getSegments() { return Array.from(segmentObjects.values()).map(segment => ({ id: segment.id, highway: segment.highway, coordinates: segment.coordinates.map(point => point.slice()), lengthM: segment.lengthM })); },
+        getRoute(from, to) {
+            const start = nearestGraphNode(from), end = nearestGraphNode(to);
+            if (!start || !end) return null;
+            const path = shortestPath(start.node.key, end.node.key);
+            if (!path || !path.coordinates.length) return null;
+            const coordinates = path.coordinates.map(point => point.slice());
+            const destination = [to[1], to[0]];
+            if (haversine(coordinates[coordinates.length - 1], destination) > 2) coordinates.push(destination);
+            return { coordinates, distanceM: path.distance + haversine(path.coordinates[path.coordinates.length - 1], destination) };
+        }
     };
 
     async function init() {
