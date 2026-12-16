@@ -166,6 +166,12 @@
             <section id="scrapMulticarOffer" style="padding:9px 11px;border:1px solid #d8dee5;border-radius:9px;background:#f8fafc">
                 <div style="font-weight:700;font-size:14px">🚚 Sběrná Multikára · základní úroveň</div>
                 <div id="scrapMulticarOwnedStatus" style="font-size:12px;color:#536273;margin:4px 0">Základní vozidlo pro automatický svoz šrotu.</div>
+                <label for="scrapMulticarFocus" style="display:block;font-size:11px;color:#536273;margin:5px 0 3px">Zaměření Multikáry</label>
+                <select id="scrapMulticarFocus" aria-label="Zaměření svozu Multikáry" onchange="setScrapVehicleFocus('electrician-scrap-multicar-1',this.value)" style="width:100%;padding:8px;border:1px solid #cbd5df;border-radius:7px;background:#fff">
+                    <option value="all">Všechen šrot</option>
+                    <option value="iron">Pouze železný šrot</option>
+                    <option value="electrical">Pouze elektrošrot</option>
+                </select>
                 <button id="buyScrapMulticarButton" type="button" onclick="buyScrapMulticar()" style="width:100%;padding:9px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Multikáru – 1 000 Kč</button>
             </section>
             <div style="margin-top:11px;font-weight:700;font-size:14px">🚜 Vyšší úrovně svozové techniky</div>
@@ -487,6 +493,11 @@ function renderElectricianBaseFleet() {
     if(multicarStatus) multicarStatus.textContent=vehicle
         ? "Ve vozovém parku · základní svozová kapacita 55 kg."
         : "Základní vozidlo pro automatický svoz šrotu.";
+    const multicarFocus=document.getElementById("scrapMulticarFocus");
+    if(multicarFocus) {
+        multicarFocus.style.display=vehicle?"block":"none";
+        multicarFocus.value=vehicle?(vehicle.scrapFocus||"all"):"all";
+    }
     const multicarButton=document.getElementById("buyScrapMulticarButton");
     if(multicarButton) { multicarButton.disabled=!!vehicle; multicarButton.textContent=vehicle?"Multikára je již zakoupená":"Koupit Multikáru – 1 000 Kč"; multicarButton.style.opacity=vehicle?".55":"1"; }
     renderScrapTractorFleet();
