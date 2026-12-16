@@ -108,7 +108,6 @@
       const transformer = settlement.transformer;
       if (!transformer || transformer.repairClass === "functional" ||
           Number(transformer.conditionPercent) >= 75) continue;
-      if (cargoParts < 1) continue;
       const coordinates = settlement.coordinates;
       if (!Array.isArray(coordinates) || coordinates.length < 2) continue;
       const route = routeBetween(basePoint, coordinates);
@@ -117,8 +116,12 @@
         ? transformer.repairClass
         : Number(transformer.repairSeconds) >= 180 ? "major"
           : Number(transformer.repairSeconds) >= 60 ? "medium" : "minor";
+      const parts = Number.isFinite(Number(transformer.spareParts))
+        ? Math.max(0, Math.floor(Number(transformer.spareParts)))
+        : repairClass === "major" ? 3 : repairClass === "medium" ? 1 : 0;
+      if (cargoParts < parts) continue;
       candidates.push({
-        settlement, transformer, route, repairClass,
+        settlement, transformer, route, repairClass, parts,
         seconds: repairClass === "major" ? 180 : repairClass === "medium" ? 60 : 10,
         cost: REPAIR_COSTS[repairClass],
         label: REPAIR_LABELS[repairClass]
@@ -211,8 +214,8 @@
 
       const latestBase = readBase();
       const latestVehicle = getVehicle(latestBase);
-      if (!latestVehicle || Number(latestVehicle.cargoParts) < 1) {
-        show("čeká na součástky", "V kufru už není náhradní součástka. Felicia se vrací na základnu.");
+      if (!latestVehicle || Number(latestVehicle.cargoParts) < job.parts) {
+        show("čeká na součástky", "V kufru není dost součástek pro tuto opravu (potřeba " + job.parts + " ks). Felicia se vrací na základnu.");
         await returnHome(basePoint, position);
         return;
       }
@@ -226,25 +229,25 @@
 
       show("opravuje trafo", target.name + " · " + job.label + " oprava · " +
         job.seconds + " s · cena " + job.cost.toLocaleString("cs-CZ") +
-        " Kč · kufr " + Number(latestVehicle.cargoParts) + "/" + CARGO_CAPACITY + ".");
+        " Kč · spotřeba " + job.parts + " ks · kufr " + Number(latestVehicle.cargoParts) + "/" + CARGO_CAPACITY + ".");
       await new Promise(resolve => setTimeout(resolve, job.seconds * 1000));
 
       const result = await window.WorldElectricalNetwork.repairTransformer(target.id);
       if (!result || !result.success) {
-        show("oprava se nezdařila", "Stav transformátoru se změnil. Součástka zůstala v kufru.");
+        show("oprava se nezdařila", "Stav transformátoru se změnil. Součástky zůstaly v kufru.");
         await returnHome(basePoint, position);
         return;
       }
       if (!window.spendWorldWallet(job.cost)) {
         console.warn("Felicia: oprava proběhla, ale platbu se nepodařilo strhnout.");
       }
-      latestVehicle.cargoParts = Math.max(0, Number(latestVehicle.cargoParts) - 1);
+      latestVehicle.cargoParts = Math.max(0, Number(latestVehicle.cargoParts) - job.parts);
       latestVehicle.lastRepairCost = job.cost;
       latestVehicle.lastRepairAt = Date.now();
       localStorage.setItem(BASE_KEY, JSON.stringify(latestBase));
       updateWarehouseDisplay();
       show("oprava dokončena", target.name + " · " + job.label + " oprava hotová · " +
-        job.cost.toLocaleString("cs-CZ") + " Kč · spotřebována 1 součástka · kufr " +
+        job.cost.toLocaleString("cs-CZ") + " Kč · spotřebováno " + job.parts + " ks · kufr " +
         latestVehicle.cargoParts + "/" + CARGO_CAPACITY + ".");
       await returnHome(basePoint, position);
     } catch (error) {
