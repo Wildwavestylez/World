@@ -360,6 +360,7 @@
         }
         totalSegments = count;
         rebuildRoadGraph();
+        if (window.WorldScrap) window.WorldScrap.refresh();
         if (typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
     }
 
@@ -1026,6 +1027,10 @@
             scanRunning = false;
         }
     }
+
+    window.WorldRoads = {
+        getSegments() { return Array.from(segmentObjects.values()).map(segment => ({ id: segment.id, highway: segment.highway, coordinates: segment.coordinates.map(point => point.slice()), lengthM: segment.lengthM })); }
+    };
 
     async function init() {
         try {
