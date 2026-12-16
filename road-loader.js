@@ -13,6 +13,8 @@
     const ROAD_SPEED_PROFILES = {
         felicia: { red: 20, orange: 45, green: 80 },
         liaz: { red: 20, orange: 45, green: 80 },
+        smalltractor: { red: 20, orange: 30, green: 50 },
+        largetractor: { red: 20, orange: 45, green: 80 },
         multicar: { red: 12, orange: 25, green: 35 }
     };
     const REPAIR_DURATION_MS = 15000; // Multikára: 15 sekund na 200m úsek.
