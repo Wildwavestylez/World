@@ -6,6 +6,9 @@
   const WAREHOUSE_KEY = "worldElectricianWarehouseState";
   const VEHICLE_ID = "electrician-felicia-1";
   const POLL_MS = 7000;
+  const CARGO_CAPACITY = 5;
+  const REPAIR_COSTS = { minor: 300, medium: 600, major: 1000 };
+  const REPAIR_LABELS = { minor: "malá", medium: "střední", major: "velká" };
   let busy = false;
   let marker = null;
   let position = null;
@@ -20,6 +23,11 @@
     version: 1, ironScrapKg: 0, electricalScrapKg: 0,
     transformerParts: 0, powerLineParts: 0
   }, readJson(WAREHOUSE_KEY) || {});
+  function getVehicle(base) {
+    return base && Array.isArray(base.vehicles)
+      ? base.vehicles.find(item => item && item.type === "transformer-felicia" && item.purchased === true) || null
+      : null;
+  }
   function saveVehicle(status, task) {
     const base = readBase();
     if (!base || !Array.isArray(base.vehicles)) return;
@@ -30,6 +38,8 @@
         createdAt: Date.now() };
       base.vehicles.push(vehicle);
     }
+    if (!Number.isFinite(Number(vehicle.cargoParts))) vehicle.cargoParts = 0;
+    vehicle.cargoParts = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
     vehicle.status = status;
     vehicle.currentTask = task || "";
     vehicle.updatedAt = Date.now();
@@ -92,26 +102,58 @@
       [toLatLon[1], toLatLon[0]]
     );
   }
-  function candidatesFor(basePoint, electricalState, warehouse) {
+  function candidatesFor(basePoint, electricalState, cargoParts) {
     const candidates = [];
-    let blockedByParts = false;
     for (const settlement of electricalState.settlements || []) {
       const transformer = settlement.transformer;
       if (!transformer || transformer.repairClass === "functional" ||
           Number(transformer.conditionPercent) >= 75) continue;
-      const parts = Math.max(0, Number(transformer.spareParts) || 0);
-      if ((Number(warehouse.transformerParts) || 0) < parts) {
-        blockedByParts = true;
-        continue;
-      }
+      if (cargoParts < 1) continue;
       const coordinates = settlement.coordinates;
       if (!Array.isArray(coordinates) || coordinates.length < 2) continue;
       const route = routeBetween(basePoint, coordinates);
       if (!route || !Number.isFinite(route.distanceM)) continue;
-      candidates.push({ settlement, transformer, route, parts });
+      const repairClass = ["minor", "medium", "major"].includes(transformer.repairClass)
+        ? transformer.repairClass
+        : Number(transformer.repairSeconds) >= 180 ? "major"
+          : Number(transformer.repairSeconds) >= 60 ? "medium" : "minor";
+      candidates.push({
+        settlement, transformer, route, repairClass,
+        seconds: repairClass === "major" ? 180 : repairClass === "medium" ? 60 : 10,
+        cost: REPAIR_COSTS[repairClass],
+        label: REPAIR_LABELS[repairClass]
+      });
     }
     candidates.sort((a, b) => a.route.distanceM - b.route.distanceM);
-    return { candidates, blockedByParts };
+    return candidates;
+  }
+  function loadCargoAtBase(base) {
+    const vehicle = getVehicle(base);
+    if (!vehicle) return 0;
+    const warehouse = readWarehouse();
+    const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
+    const free = CARGO_CAPACITY - carried;
+    const available = Math.max(0, Math.floor(Number(warehouse.transformerParts) || 0));
+    const loaded = Math.min(free, available);
+    if (loaded > 0) {
+      vehicle.cargoParts = carried + loaded;
+      warehouse.transformerParts = available - loaded;
+      localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(warehouse));
+      localStorage.setItem(BASE_KEY, JSON.stringify(base));
+    }
+    return Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
+  }
+  function updateWarehouseDisplay() {
+    const stock = readWarehouse();
+    const stockNode = document.getElementById("electricianWarehouseStock");
+    if (!stockNode) return;
+    const kg = value => Number(value || 0).toLocaleString("cs-CZ", { maximumFractionDigits: 1 });
+    stockNode.innerHTML =
+      '<div>🧲 Železný šrot: <b>' + kg(stock.ironScrapKg) + ' kg</b></div>' +
+      '<div>🔌 Elektrošrot: <b>' + kg(stock.electricalScrapKg) + ' kg</b></div>' +
+      '<div style="height:1px;background:#d8dee5;margin:6px 0"></div>' +
+      '<div>⚡ Součástky pro opravu transformátorů: <b>' + kg(stock.transformerParts) + ' ks</b></div>' +
+      '<div>🛠️ Součástky pro opravu elektrického vedení: <b>' + kg(stock.powerLineParts) + ' ks</b></div>';
   }
   async function returnHome(basePoint, fromPoint) {
     const route = routeBetween(fromPoint, basePoint);
@@ -130,70 +172,80 @@
     if (busy || !window.WorldRoads || !window.WorldElectricalNetwork) return;
     const base = readBase();
     if (!base || !Array.isArray(base.coordinates) || base.coordinates.length < 2) return;
+    const vehicle = getVehicle(base);
+    if (!vehicle) return;
     busy = true;
     const basePoint = base.coordinates.slice(0, 2).map(Number);
     try {
+      let cargoParts = loadCargoAtBase(base);
+      updateWarehouseDisplay();
       const state = window.WorldElectricalNetwork.getState();
       if (!state || !Array.isArray(state.settlements) || !state.settlements.length) {
-        show("čeká", "Čekám na načtení trafostanic a elektrické sítě.");
+        show("čeká", "Čekám na načtení trafostanic a elektrické sítě · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
         return;
       }
-      const warehouse = readWarehouse();
-      const { candidates, blockedByParts } = candidatesFor(basePoint, state, warehouse);
+      const candidates = candidatesFor(basePoint, state, cargoParts);
       if (!candidates.length) {
         if (position) await returnHome(basePoint, position);
         else {
           renderVehicle([basePoint[1], basePoint[0]]);
           show("zaparkovaná na základně",
-            blockedByParts
-              ? "Porucha je nalezená, ale ve skladu chybí součástky pro trafo."
-              : "V dostupné silniční síti není žádná trafostanice čekající na opravu.");
+            cargoParts < 1
+              ? "Kufr je prázdný. Ve skladu nejsou další součástky pro trafo."
+              : "V dostupné silniční síti není žádná trafostanice čekající na opravu. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
         }
         return;
       }
 
       const job = candidates[0];
       const target = job.settlement;
+      const balance = typeof window.getWorldWalletBalance === "function" ? Number(window.getWorldWalletBalance()) : 0;
+      if (balance < job.cost || typeof window.spendWorldWallet !== "function") {
+        show("čeká na finance", target.name + " · " + job.label + " oprava stojí " + job.cost.toLocaleString("cs-CZ") + " Kč. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
+        return;
+      }
       show("na cestě", "Jede k trafostanici " + target.name + " · " +
-        (job.route.distanceM / 1000).toFixed(2) + " km.");
+        (job.route.distanceM / 1000).toFixed(2) + " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
       if (!await animate(job.route)) throw new Error("Trasa k trafostanici není průjezdná.");
       position = target.coordinates.slice(0, 2).map(Number);
 
-      const latestWarehouse = readWarehouse();
-      if ((Number(latestWarehouse.transformerParts) || 0) < job.parts) {
-        show("čeká na součástky", "Zásoba součástek se mezitím změnila. Felicia se vrací na základnu.");
+      const latestBase = readBase();
+      const latestVehicle = getVehicle(latestBase);
+      if (!latestVehicle || Number(latestVehicle.cargoParts) < 1) {
+        show("čeká na součástky", "V kufru už není náhradní součástka. Felicia se vrací na základnu.");
         await returnHome(basePoint, position);
         return;
       }
-      latestWarehouse.transformerParts =
-        Math.max(0, Number(latestWarehouse.transformerParts) - job.parts);
-      localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(latestWarehouse));
+      const latestState = window.WorldElectricalNetwork.getState();
+      const latestTarget = (latestState.settlements || []).find(item => item.id === target.id);
+      if (!latestTarget || !latestTarget.transformer || latestTarget.transformer.repairClass === "functional") {
+        show("oprava není potřeba", "Stav trafostanice se mezitím změnil. Součástka zůstává v kufru.");
+        await returnHome(basePoint, position);
+        return;
+      }
 
-      const seconds = Math.max(0, Number(job.transformer.repairSeconds) || 0);
-      show("opravuje trafo", target.name + " · " + job.parts +
-        " ks součástek · práce přibližně " + seconds + " s.");
-      if (seconds) await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+      show("opravuje trafo", target.name + " · " + job.label + " oprava · " +
+        job.seconds + " s · cena " + job.cost.toLocaleString("cs-CZ") +
+        " Kč · kufr " + Number(latestVehicle.cargoParts) + "/" + CARGO_CAPACITY + ".");
+      await new Promise(resolve => setTimeout(resolve, job.seconds * 1000));
 
       const result = await window.WorldElectricalNetwork.repairTransformer(target.id);
       if (!result || !result.success) {
-        latestWarehouse.transformerParts += job.parts;
-        localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(latestWarehouse));
-        show("oprava se nezdařila", "Stav transformátoru se změnil. Součástky byly vráceny do skladu.");
+        show("oprava se nezdařila", "Stav transformátoru se změnil. Součástka zůstala v kufru.");
         await returnHome(basePoint, position);
         return;
       }
-      const stock = readWarehouse();
-      const stockNode = document.getElementById("electricianWarehouseStock");
-      if (stockNode) {
-        const kg = value => Number(value || 0).toLocaleString("cs-CZ", { maximumFractionDigits: 1 });
-        stockNode.innerHTML =
-          '<div>🧲 Železný šrot: <b>' + kg(stock.ironScrapKg) + ' kg</b></div>' +
-          '<div>🔌 Elektrošrot: <b>' + kg(stock.electricalScrapKg) + ' kg</b></div>' +
-          '<div style="height:1px;background:#d8dee5;margin:6px 0"></div>' +
-          '<div>⚡ Součástky pro opravu transformátorů: <b>' + kg(stock.transformerParts) + ' ks</b></div>' +
-          '<div>🛠️ Součástky pro opravu elektrického vedení: <b>' + kg(stock.powerLineParts) + ' ks</b></div>';
+      if (!window.spendWorldWallet(job.cost)) {
+        console.warn("Felicia: oprava proběhla, ale platbu se nepodařilo strhnout.");
       }
-      show("oprava dokončena", target.name + " · stav transformátoru 100 % · spotřebováno " + job.parts + " ks.");
+      latestVehicle.cargoParts = Math.max(0, Number(latestVehicle.cargoParts) - 1);
+      latestVehicle.lastRepairCost = job.cost;
+      latestVehicle.lastRepairAt = Date.now();
+      localStorage.setItem(BASE_KEY, JSON.stringify(latestBase));
+      updateWarehouseDisplay();
+      show("oprava dokončena", target.name + " · " + job.label + " oprava hotová · " +
+        job.cost.toLocaleString("cs-CZ") + " Kč · spotřebována 1 součástka · kufr " +
+        latestVehicle.cargoParts + "/" + CARGO_CAPACITY + ".");
       await returnHome(basePoint, position);
     } catch (error) {
       console.warn("ELEKTRIKÁŘSKÁ FELICIA:", error);
