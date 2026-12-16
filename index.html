@@ -553,8 +553,8 @@ function buyElectricianPowerLineTruck() {
     });
     localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
     renderElectricianBaseFleet();
-    if(window.WorldElectricianPowerLineTruck&&typeof window.WorldElectricianPowerLineTruck.run==="function")
-        window.WorldElectricianPowerLineTruck.run();
+    if(window.WorldElectricianPowerLineTruck&&typeof window.WorldElectricianPowerLineTruck.refresh==="function")
+        window.WorldElectricianPowerLineTruck.refresh();
 }
 function buyElectricianFelicia() {
     if(!electricianBaseState) return;
@@ -1918,6 +1918,6 @@ function clearLocalStorage() {
 <script src="./road-loader.js?v=20261216-6"></script>
 <script src="./scrap-system.js?v=20261216-11"></script>
 <script src="./electrician-felicia.js?v=20261216-8"></script>
-<script src="./electrician-powerline-truck.js?v=20261216-4"></script>
+<script src="./electrician-powerline-truck.js?v=20261216-5"></script>
 </body>
 </html>
