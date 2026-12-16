@@ -164,8 +164,8 @@
     if (!vehicle) return 0;
     const warehouse = readWarehouse();
     const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
-    const needed = Number(requiredParts) > 0 ? free : 0;
     const free = CARGO_CAPACITY - carried;
+    const needed = Number(requiredParts) > 0 ? free : 0;
     const available = Math.max(0, Math.floor(Number(warehouse.transformerParts) || 0));
     const loaded = Math.min(free, available, needed);
     if (loaded <= 0) return carried;
