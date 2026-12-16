@@ -139,14 +139,42 @@
     return record;
   }
 
+  function lineFaultProfile(id, conditionPercent) {
+    const value = roll("line-fault-type:" + id);
+    let type;
+    if (value < 0.20) type = "insulator";
+    else if (value < 0.40) type = "conductor";
+    else if (value < 0.60) type = "tree";
+    else if (value < 0.82) type = "broken";
+    else type = "pole";
+    const profiles = {
+      insulator: { label: "Lehká závada izolátoru", repairSeconds: 30, spareParts: 1, status: "orange" },
+      conductor: { label: "Poškozený vodič", repairSeconds: 120, spareParts: 2, status: "orange" },
+      tree: { label: "Strom nebo větev ve vedení", repairSeconds: 180, spareParts: 1, status: "orange" },
+      broken: { label: "Přetržené vedení", repairSeconds: 300, spareParts: 3, status: "red" },
+      pole: { label: "Poškozený podpěrný sloup", repairSeconds: 600, spareParts: 5, status: "red" }
+    };
+    return {
+      lineFaultType: type,
+      lineFaultLabel: profiles[type].label,
+      lineRepairSeconds: profiles[type].repairSeconds,
+      lineSpareParts: profiles[type].spareParts,
+      conditionPercent: Number.isFinite(Number(conditionPercent)) ? Number(conditionPercent) : 0,
+      status: profiles[type].status,
+      fault: { status: "unrepaired" }
+    };
+  }
   async function applyInheritedLineWear(edge) {
-    if (edge.inheritedWearApplied) return;
-    const wear = inheritedWear(edge.id, "line");
-    Object.assign(edge, wear);
-    edge.inheritedWearApplied = true;
-    edge.wearModelVersion = 2;
-    if (edge.status !== "red") edge.status = "orange";
-    await put(edge);
+    if (!edge.inheritedWearApplied) {
+      const wear = inheritedWear(edge.id, "line");
+      Object.assign(edge, wear);
+      edge.inheritedWearApplied = true;
+      edge.wearModelVersion = 3;
+    }
+    if (!edge.lineFaultType && edge.status !== "green" && edge.fault?.status !== "repaired") {
+      Object.assign(edge, lineFaultProfile(edge.id, edge.conditionPercent));
+      await put(edge);
+    }
   }
   function makeEdge(parent, child) {
     const id = "v1:" + parent.id + "=>" + child.id;
@@ -159,9 +187,9 @@
       // New links start as unverified: the real condition of the line and transformers is unknown.
       status: "orange",
       ...inheritedWear(id, "line"),
+      ...lineFaultProfile(id, inheritedWear(id, "line").conditionPercent),
       inheritedWearApplied: true,
-      wearModelVersion: 2,
-      fault: null,
+      wearModelVersion: 3,
       generated: true, createdAt: Date.now()
     };
   }
@@ -326,9 +354,8 @@
         edge.wearModelVersion = 3;
         edge.inheritedWearApplied = true;
         await put(edge);
-      } else {
-        await applyInheritedLineWear(edge);
       }
+      await applyInheritedLineWear(edge);
       const from = { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] };
       const to = { lat: b.transformerCoordinates[0], lon: b.transformerCoordinates[1] };
       const changed = !edge.from || !edge.to ||
@@ -379,12 +406,18 @@
       edge.status = status;
       edge.statusConfirmed = true;
       if (status === "red") {
+        Object.assign(edge, { lineFaultType: "broken", lineFaultLabel: "Přetržené vedení", lineRepairSeconds: 300, lineSpareParts: 3 });
         const from = edge.from, to = edge.to;
         edge.fault = { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2, status: "unrepaired" };
       } else if (status === "orange") {
+        Object.assign(edge, { lineFaultType: "conductor", lineFaultLabel: "Poškozený vodič", lineRepairSeconds: 120, lineSpareParts: 2 });
         edge.fault = { ...(edge.fault || {}), lat: (edge.from.lat + edge.to.lat) / 2, lon: (edge.from.lon + edge.to.lon) / 2, status: "temporary" };
       } else {
         edge.fault = null;
+        edge.lineFaultType = null;
+        edge.lineFaultLabel = null;
+        edge.lineRepairSeconds = 0;
+        edge.lineSpareParts = 0;
       }
       await put(edge);
       const allEdges = Array.from(edges.values());
@@ -393,6 +426,37 @@
       for (const item of allEdges) draw(item, currentNodes);
       renderStatus(nodes, allEdges, supply);
       return true;
+    },
+    getPowerLineRepairJobs() {
+      return Array.from(edges.values()).filter(edge =>
+        edge.lineFaultType && (statusOf(edge) === "red" || statusOf(edge) === "orange") &&
+        edge.fault?.status !== "repaired"
+      ).map(edge => ({ ...edge, fault: edge.fault ? { ...edge.fault } : null }));
+    },
+    async repairPowerLine(edgeId, vehicleId) {
+      const edge = edges.get(edgeId);
+      if (!edge || !edge.lineFaultType || edge.fault?.status === "repaired" ||
+          (statusOf(edge) !== "red" && statusOf(edge) !== "orange")) {
+        return { success: false, reason: "not-needed" };
+      }
+      const now = Date.now();
+      edge.status = "green";
+      edge.statusConfirmed = true;
+      edge.conditionPercent = 100;
+      edge.fault = { ...(edge.fault || {}), status: "repaired", repairedAt: now };
+      edge.lastRepairAt = now;
+      edge.lastRepairVehicle = vehicleId || "electrician-powerline-truck-1";
+      edge.maintenanceHistory = [...(Array.isArray(edge.maintenanceHistory) ? edge.maintenanceHistory : []), {
+        type: "power-line-repair", at: now, faultType: edge.lineFaultType,
+        conditionAfter: 100, vehicle: edge.lastRepairVehicle
+      }];
+      await put(edge);
+      const allEdges = Array.from(edges.values());
+      const nodes = Array.from(currentNodes.values());
+      const supply = calculateSupply(nodes, allEdges, sourceId);
+      for (const item of allEdges) draw(item, currentNodes);
+      renderStatus(nodes, allEdges, supply);
+      return { success: true, connection: { ...edge } };
     },
     getTransformerState(settlementId) {
       const record = currentTransformerStates.get(settlementId);
