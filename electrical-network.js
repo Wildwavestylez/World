@@ -238,12 +238,20 @@
       const point = edge.fault || { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2 };
       if (!marker) {
         const icon = L.divIcon({
-          className: "world-power-fault",
-          html: '<div style="width:27px;height:27px;border:2px solid white;border-radius:50%;background:" + (status === "red" ? "#b83232" : "#d97706") + ";display:flex;align-items:center;justify-content:center">⚠️</div>',
-          iconSize: [31, 31], iconAnchor: [15, 15]
-        });
+        className: "world-power-fault",
+        html: '<div style="width:27px;height:27px;border:2px solid white;border-radius:50%;background:' +
+          (status === "red" ? "#b83232" : "#d97706") +
+          ';display:flex;align-items:center;justify-content:center">⚠️</div>',
+        iconSize: [31, 31], iconAnchor: [15, 15]
+      });
+      if (!marker) {
         marker = L.marker([point.lat, point.lon], { icon, title: edge.lineFaultLabel || "Porucha elektrického vedení", zIndexOffset: 700 });
-        marker.addTo(mapRef);
+        faults.set(edge.id, marker);
+      } else {
+        marker.setLatLng([point.lat, point.lon]);
+        marker.setIcon(icon);
+      }
+      marker.addTo(mapRef);
         faults.set(edge.id, marker);
       } else {
         marker.setLatLng([point.lat, point.lon]);
