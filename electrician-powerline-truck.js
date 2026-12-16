@@ -1,0 +1,258 @@
+/* ELECTRICIAN POWER-LINE TRUCK: automatic service for overhead electrical lines. */
+(() => {
+  "use strict";
+
+  const BASE_KEY = "worldElectricianBaseState";
+  const WAREHOUSE_KEY = "worldElectricianWarehouseState";
+  const VEHICLE_ID = "electrician-powerline-truck-1";
+  const POLL_MS = 7000;
+  const CARGO_CAPACITY = 10;
+  let busy = false, marker = null, position = null, timer = null;
+
+  const readJson = key => {
+    try { return JSON.parse(localStorage.getItem(key) || "null"); }
+    catch (_) { return null; }
+  };
+  const readBase = () => readJson(BASE_KEY);
+  const readWarehouse = () => Object.assign({
+    version: 1, ironScrapKg: 0, electricalScrapKg: 0,
+    transformerParts: 0, powerLineParts: 0
+  }, readJson(WAREHOUSE_KEY) || {});
+  function getVehicle(base) {
+    return base && Array.isArray(base.vehicles)
+      ? base.vehicles.find(item => item && item.type === "powerline-truck" && item.purchased === true) || null
+      : null;
+  }
+  function saveVehicle(status, task) {
+    const base = readBase();
+    if (!base || !Array.isArray(base.vehicles)) return;
+    const vehicle = base.vehicles.find(item => item && item.type === "powerline-truck");
+    if (!vehicle) return;
+    const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
+    vehicle.cargoParts = carried;
+    vehicle.status = status;
+    vehicle.currentTask = task || "";
+    vehicle.updatedAt = Date.now();
+    localStorage.setItem(BASE_KEY, JSON.stringify(base));
+  }
+  function show(status, task) {
+    const a = document.getElementById("electricianPowerLineTruckStatus");
+    const b = document.getElementById("electricianPowerLineTruckTask");
+    if (a) a.textContent = "🚛 Servisní auto vedení: " + status;
+    if (b) b.textContent = task || "";
+    saveVehicle(status, task);
+  }
+  function renderVehicle(point) {
+    const icon = L.divIcon({
+      className: "electrician-powerline-truck-marker",
+      html: '<div style="font-size:30px;line-height:34px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚛⚡</div>',
+      iconSize: [44, 38], iconAnchor: [22, 19]
+    });
+    if (!marker) marker = L.marker([point[1], point[0]], {
+      icon, interactive: false, zIndexOffset: 1160, title: "Servisní auto elektrického vedení"
+    }).addTo(map);
+    else marker.setLatLng([point[1], point[0]]);
+  }
+  function distance(a, b) {
+    const rad = x => x * Math.PI / 180;
+    const p1 = rad(a[1]), p2 = rad(b[1]);
+    const dp = rad(b[1] - a[1]), dl = rad(b[0] - a[0]);
+    const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+    return 6371008.8 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  }
+  async function animate(route) {
+    const coords = route && route.coordinates;
+    if (!Array.isArray(coords) || coords.length < 2) return false;
+    for (let i = 1; i < coords.length; i++) {
+      const from = coords[i - 1], to = coords[i];
+      const fromKey = route.keys && route.keys[i - 1], toKey = route.keys && route.keys[i];
+      let speed = window.WorldRoads.getVehicleSpeed("multicar", fromKey, toKey);
+      if (!Number.isFinite(speed) || speed <= 0) speed = 12 / 3.6;
+      const duration = Math.max(180, distance(from, to) / speed * 1000);
+      const started = performance.now();
+      await new Promise(resolve => {
+        function frame(now) {
+          const t = Math.min(1, (now - started) / duration);
+          renderVehicle([
+            from[0] + (to[0] - from[0]) * t,
+            from[1] + (to[1] - from[1]) * t
+          ]);
+          if (t < 1) requestAnimationFrame(frame);
+          else resolve();
+        }
+        requestAnimationFrame(frame);
+      });
+    }
+    return true;
+  }
+  function routeBetween(fromLatLon, toLatLon) {
+    return window.WorldRoads.getRoute(
+      [fromLatLon[1], fromLatLon[0]],
+      [toLatLon[1], toLatLon[0]]
+    );
+  }
+  function faultPoint(edge) {
+    if (edge.fault && Number.isFinite(Number(edge.fault.lat)) && Number.isFinite(Number(edge.fault.lon))) {
+      return [Number(edge.fault.lat), Number(edge.fault.lon)];
+    }
+    if (edge.from && edge.to) return [
+      (Number(edge.from.lat) + Number(edge.to.lat)) / 2,
+      (Number(edge.from.lon) + Number(edge.to.lon)) / 2
+    ];
+    return null;
+  }
+  function candidatesFor(basePoint, jobs, cargoParts) {
+    const candidates = [];
+    for (const edge of jobs || []) {
+      const parts = Math.max(0, Math.floor(Number(edge.lineSpareParts) || 0));
+      const seconds = Math.max(0, Number(edge.lineRepairSeconds) || 0);
+      const point = faultPoint(edge);
+      if (!edge.lineFaultType || !point || !seconds || parts > cargoParts) continue;
+      const route = routeBetween(basePoint, point);
+      if (!route || !Number.isFinite(route.distanceM)) continue;
+      candidates.push({ edge, point, route, parts, seconds });
+    }
+    candidates.sort((a, b) => a.route.distanceM - b.route.distanceM);
+    return candidates;
+  }
+  function loadCargoAtBase(base) {
+    const vehicle = getVehicle(base);
+    if (!vehicle) return 0;
+    const warehouse = readWarehouse();
+    const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
+    const available = Math.max(0, Math.floor(Number(warehouse.powerLineParts) || 0));
+    const loaded = Math.min(CARGO_CAPACITY - carried, available);
+    if (loaded > 0) {
+      vehicle.cargoParts = carried + loaded;
+      warehouse.powerLineParts = available - loaded;
+      localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(warehouse));
+      localStorage.setItem(BASE_KEY, JSON.stringify(base));
+    }
+    return Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
+  }
+  function updateWarehouseDisplay() {
+    const stock = readWarehouse();
+    const node = document.getElementById("electricianWarehouseStock");
+    if (!node) return;
+    const fmt = value => Number(value || 0).toLocaleString("cs-CZ", { maximumFractionDigits: 1 });
+    node.innerHTML =
+      '<div>🧲 Železný šrot: <b>' + fmt(stock.ironScrapKg) + ' kg</b></div>' +
+      '<div>🔌 Elektrošrot: <b>' + fmt(stock.electricalScrapKg) + ' kg</b></div>' +
+      '<div style="height:1px;background:#d8dee5;margin:6px 0"></div>' +
+      '<div>⚡ Součástky pro opravu transformátorů: <b>' + fmt(stock.transformerParts) + ' ks</b></div>' +
+      '<div>🛠️ Součástky pro opravu elektrického vedení: <b>' + fmt(stock.powerLineParts) + ' ks</b></div>';
+  }
+  async function returnHome(basePoint, fromPoint) {
+    const route = routeBetween(fromPoint, basePoint);
+    if (!route) {
+      show("čeká na cestu zpět", "Silniční síť zatím neobsahuje průjezdnou trasu k základně.");
+      return false;
+    }
+    show("vrací se na základnu", "Oprava dokončena. Servisní auto jede zpět do areálu.");
+    await animate(route);
+    position = null;
+    renderVehicle([basePoint[1], basePoint[0]]);
+    show("zaparkované na základně", "Čeká na další poruchu elektrického vedení.");
+    return true;
+  }
+  async function serviceCycle() {
+    if (busy || !window.WorldRoads || !window.WorldElectricalNetwork) return;
+    const base = readBase();
+    if (!base || !Array.isArray(base.coordinates) || base.coordinates.length < 2) return;
+    const vehicle = getVehicle(base);
+    if (!vehicle) return;
+    busy = true;
+    const basePoint = base.coordinates.slice(0, 2).map(Number);
+    try {
+      const cargoParts = loadCargoAtBase(base);
+      updateWarehouseDisplay();
+      const jobs = window.WorldElectricalNetwork.getPowerLineRepairJobs();
+      const candidates = candidatesFor(basePoint, jobs, cargoParts);
+      if (!candidates.length) {
+        if (position) await returnHome(basePoint, position);
+        else {
+          renderVehicle([basePoint[1], basePoint[0]]);
+          show("zaparkované na základně", cargoParts < 1
+            ? "Kufr je prázdný. Ve skladu nejsou součástky pro opravu vedení."
+            : "Žádná dostupná porucha vedení nevyžaduje opravu s aktuální zásobou. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
+        }
+        return;
+      }
+      const job = candidates[0];
+      const target = job.edge;
+      show("na cestě", target.lineFaultLabel + " · " + (job.route.distanceM / 1000).toFixed(2) +
+        " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
+      if (!await animate(job.route)) throw new Error("Trasa k poruše vedení není průjezdná.");
+      position = job.point.slice();
+
+      const latestBase = readBase();
+      const latestVehicle = getVehicle(latestBase);
+      if (!latestVehicle || Number(latestVehicle.cargoParts) < job.parts) {
+        show("čeká na součástky", "V kufru není dost součástek. Servisní auto se vrací na základnu.");
+        await returnHome(basePoint, position);
+        return;
+      }
+      const latestJob = window.WorldElectricalNetwork.getPowerLineRepairJobs()
+        .find(item => item.id === target.id);
+      if (!latestJob) {
+        show("oprava není potřeba", "Porucha už byla mezitím odstraněna. Součástky zůstávají v kufru.");
+        await returnHome(basePoint, position);
+        return;
+      }
+      show("opravuje vedení", target.lineFaultLabel + " · " + job.seconds + " s · spotřeba " +
+        job.parts + " ks · kufr " + latestVehicle.cargoParts + "/" + CARGO_CAPACITY + ".");
+      await new Promise(resolve => setTimeout(resolve, job.seconds * 1000));
+      const result = await window.WorldElectricalNetwork.repairPowerLine(target.id, VEHICLE_ID);
+      if (!result || !result.success) {
+        show("oprava se nezdařila", "Stav vedení se změnil. Součástky zůstaly v kufru.");
+        await returnHome(basePoint, position);
+        return;
+      }
+      latestVehicle.cargoParts = Math.max(0, Number(latestVehicle.cargoParts) - job.parts);
+      latestVehicle.lastRepairAt = Date.now();
+      latestVehicle.lastRepairFault = target.lineFaultType;
+      localStorage.setItem(BASE_KEY, JSON.stringify(latestBase));
+      updateWarehouseDisplay();
+      show("oprava dokončena", target.lineFaultLabel + " · spotřebováno " + job.parts +
+        " ks · kufr " + latestVehicle.cargoParts + "/" + CARGO_CAPACITY + ".");
+      await returnHome(basePoint, position);
+    } catch (error) {
+      console.warn("SERVISNÍ AUTO ELEKTRICKÉHO VEDENÍ:", error);
+      show("čeká", "Výjezd se nepodařilo dokončit: " + (error.message || "neznámá chyba"));
+      if (position) {
+        try { await returnHome(basePoint, position); } catch (_) {}
+      }
+    } finally {
+      busy = false;
+    }
+  }
+  function init() {
+    const base = readBase();
+    const owned = base && Array.isArray(base.vehicles) &&
+      base.vehicles.some(vehicle => vehicle && vehicle.type === "powerline-truck" && vehicle.purchased === true);
+    if (owned && Array.isArray(base.coordinates)) {
+      renderVehicle([base.coordinates[1], base.coordinates[0]]);
+      show("zaparkované na základně", "Servisní auto je připravené. Kapacita 10 součástek pro elektrické vedení.");
+      if (!timer) {
+        timer = setInterval(serviceCycle, POLL_MS);
+        serviceCycle();
+      }
+    } else {
+      if (marker && typeof map !== "undefined") { map.removeLayer(marker); marker = null; }
+      if (timer) { clearInterval(timer); timer = null; }
+    }
+  }
+  window.WorldElectricianPowerLineTruck = {
+    run: serviceCycle,
+    getStatus: () => ({ busy, position: position && position.slice(), capacity: CARGO_CAPACITY })
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
+  else init();
+  setInterval(() => {
+    const base = readBase();
+    const owned = base && Array.isArray(base.vehicles) &&
+      base.vehicles.some(vehicle => vehicle && vehicle.type === "powerline-truck" && vehicle.purchased === true);
+    if (owned && !timer) init();
+    else if (!owned && timer) init();
+  }, 5000);
+})();
