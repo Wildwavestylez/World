@@ -84,6 +84,32 @@
     const modernFinisherTimers = new Map();
     const modernFinisherPositions = new Map();
     const claimedSegments = new Set();
+    const VEHICLE_POSITION_STORAGE_KEY = "worldRoadVehiclePositions";
+
+    function readSavedVehiclePosition(vehicleId) {
+        try {
+            const saved = JSON.parse(localStorage.getItem(VEHICLE_POSITION_STORAGE_KEY) || "{}");
+            const point = saved && saved[String(vehicleId)];
+            return Array.isArray(point) && point.length >= 2 && point.every(Number.isFinite) ? point.slice(0, 2) : null;
+        } catch (_) { return null; }
+    }
+
+    function saveVehiclePosition(vehicleId, point) {
+        if (!vehicleId || !Array.isArray(point) || point.length < 2 || !point.every(Number.isFinite)) return;
+        try {
+            const saved = JSON.parse(localStorage.getItem(VEHICLE_POSITION_STORAGE_KEY) || "{}") || {};
+            saved[String(vehicleId)] = [Number(point[0]), Number(point[1])];
+            localStorage.setItem(VEHICLE_POSITION_STORAGE_KEY, JSON.stringify(saved));
+        } catch (error) { console.warn("Nepodařilo se uložit polohu vozidla:", error); }
+    }
+
+    function clearVehiclePosition(vehicleId) {
+        try {
+            const saved = JSON.parse(localStorage.getItem(VEHICLE_POSITION_STORAGE_KEY) || "{}") || {};
+            delete saved[String(vehicleId)];
+            localStorage.setItem(VEHICLE_POSITION_STORAGE_KEY, JSON.stringify(saved));
+        } catch (_) {}
+    }
 
     const statusNode = document.createElement("div");
     statusNode.id = STATUS_ID;
@@ -514,6 +540,8 @@
                     const t = Math.min(1, (now - started) / duration);
                     const point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
                     renderVehicleMarker(point, b);
+                    vehiclePosition = [point[1], point[0]];
+                    saveVehiclePosition("vehicle-multicar-1", vehiclePosition);
                     if (t < 1) requestAnimationFrame(frame);
                     else resolve();
                 }
@@ -673,6 +701,7 @@
             await animateVehicleAlong(path);
         }
         vehiclePosition = null;
+        clearVehiclePosition("vehicle-multicar-1");
         if (vehicleMarker) { map.removeLayer(vehicleMarker); vehicleMarker = null; }
         updateVehiclePanel("v základně", "Čeká na další dostupnou práci a dostatek peněz.");
     }
@@ -731,6 +760,8 @@
 
     function startMaintenanceAutomation() {
         if (vehicleTimer) clearInterval(vehicleTimer);
+        if (!vehiclePosition) vehiclePosition = readSavedVehiclePosition("vehicle-multicar-1");
+        if (vehiclePosition) renderVehicleMarker([vehiclePosition[1], vehiclePosition[0]]);
         vehicleTimer = setInterval(maintenanceCycle, VEHICLE_POLL_MS);
         maintenanceCycle();
     }
@@ -761,7 +792,11 @@
             await new Promise(resolve => {
                 function frame(now) {
                     const t = Math.min(1, (now - started) / duration);
-                    renderLiazMarker([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], vehicleId);
+                    const point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                    renderLiazMarker(point, vehicleId);
+                    const savedPoint = [point[1], point[0]];
+                    liazPositions.set(vehicleId, savedPoint);
+                    saveVehiclePosition(vehicleId, savedPoint);
                     if (t < 1) requestAnimationFrame(frame);
                     else resolve();
                 }
@@ -803,7 +838,8 @@
         try {
             const base = nearestGraphNode(baseState.coordinates);
             if (!base) { updateLiazPanel(vehicleId, "čeká", "V okolí základny zatím není silniční síť."); return; }
-            const position = liazPositions.get(vehicleId) || null;
+            const position = liazPositions.get(vehicleId) || readSavedVehiclePosition(vehicleId) || null;
+            if (position) liazPositions.set(vehicleId, position);
             const origin = position ? nearestGraphNode(position) : base;
             if (!origin) return;
             const preferredBearing = preferredFleetBearing(vehicleId, true);
@@ -813,6 +849,7 @@
                     const home = withOffroadEnd(shortestPath(origin.node.key, base.node.key), baseState.coordinates);
                     if (home) await animateLiazAlong(home, vehicleId);
                     liazPositions.delete(vehicleId);
+                    clearVehiclePosition(vehicleId);
                     const marker = liazMarkers.get(vehicleId);
                     if (marker) { map.removeLayer(marker); liazMarkers.delete(vehicleId); }
                 }
@@ -859,6 +896,8 @@
         }
         for (const id of activeIds) {
             if (liazTimers.has(id)) continue;
+            const savedPosition = readSavedVehiclePosition(id);
+            if (savedPosition) { liazPositions.set(id, savedPosition); renderLiazMarker([savedPosition[1], savedPosition[0]], id); }
             liazTimers.set(id, setInterval(() => liazCycle(id), VEHICLE_POLL_MS));
             liazCycle(id);
         }
@@ -875,7 +914,7 @@
         const coords=path.coordinates; if(!coords||coords.length<2)return;
         for(let i=1;i<coords.length;i++){
             const from=coords[i-1],to=coords[i],fromKey=path.keys?.[i-1]??graphNodeKey(from),toKey=path.keys?.[i]??graphNodeKey(to),speed=(fromKey==null||toKey==null)?TERRAIN_SPEED_MPS:FINISHER_SPEED_MPS,duration=Math.max(180,haversine(from,to)/speed*1000),started=performance.now();
-            await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration);renderFinisherMarker([from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],vehicleId);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
+            await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration),point=[from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],savedPoint=[point[1],point[0]];renderFinisherMarker(point,vehicleId);finisherPositions.set(vehicleId,savedPoint);saveVehiclePosition(vehicleId,savedPoint);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
         }
     }
     function getDeployedFinisherIds() {
@@ -887,7 +926,7 @@
         finisherBusy.add(vehicleId);let claimedId=null;
         try{
             const base=nearestGraphNode(baseState.coordinates);if(!base)return;
-            const position=finisherPositions.get(vehicleId)||null,origin=position?nearestGraphNode(position):base;if(!origin)return;
+            const position=finisherPositions.get(vehicleId)||readSavedVehiclePosition(vehicleId)||null;if(position)finisherPositions.set(vehicleId,position);const origin=position?nearestGraphNode(position):base;if(!origin)return;
             const activeIds=getDeployedFinisherIds().slice().sort();
             const fleetIndex=activeIds.indexOf(vehicleId);
             const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
@@ -895,7 +934,7 @@
             if(job)job.path=withOffroadStart(job.path,position||baseState.coordinates);
             if(job)job.path=withOffroadStart(job.path,position||baseState.coordinates);
             if(!job){
-                if(position){const home=withOffroadEnd(shortestPath(origin.node.key,base.node.key),baseState.coordinates);if(home)await animateFinisherAlong(home,vehicleId);finisherPositions.delete(vehicleId);const marker=finisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);finisherMarkers.delete(vehicleId);}}
+                if(position){const home=withOffroadEnd(shortestPath(origin.node.key,base.node.key),baseState.coordinates);if(home)await animateFinisherAlong(home,vehicleId);finisherPositions.delete(vehicleId);clearVehiclePosition(vehicleId);const marker=finisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);finisherMarkers.delete(vehicleId);}}
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
@@ -913,7 +952,7 @@
     function startFinisherAutomation() {
         const activeIds=new Set(getDeployedFinisherIds());
         for(const [id,timer] of finisherTimers){if(!activeIds.has(id)){clearInterval(timer);finisherTimers.delete(id);const marker=finisherMarkers.get(id);if(marker){map.removeLayer(marker);finisherMarkers.delete(id);}finisherPositions.delete(id);}}
-        for(const id of activeIds){if(finisherTimers.has(id))continue;finisherTimers.set(id,setInterval(()=>finisherCycle(id),VEHICLE_POLL_MS));finisherCycle(id);}
+        for(const id of activeIds){if(finisherTimers.has(id))continue;const savedPosition=readSavedVehiclePosition(id);if(savedPosition){finisherPositions.set(id,savedPosition);renderFinisherMarker([savedPosition[1],savedPosition[0]],id);}finisherTimers.set(id,setInterval(()=>finisherCycle(id),VEHICLE_POLL_MS));finisherCycle(id);}
     }
 
     function renderModernFinisherMarker(point, vehicleId) {
@@ -926,7 +965,7 @@
         const coords=path.coordinates; if(!coords||coords.length<2)return;
         for(let i=1;i<coords.length;i++){
             const from=coords[i-1],to=coords[i],fromKey=path.keys?.[i-1]??graphNodeKey(from),toKey=path.keys?.[i]??graphNodeKey(to),speed=(fromKey==null||toKey==null)?TERRAIN_SPEED_MPS:MODERN_FINISHER_SPEED_MPS,duration=Math.max(180,haversine(from,to)/speed*1000),started=performance.now();
-            await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration);renderModernFinisherMarker([from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],vehicleId);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
+            await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration),point=[from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],savedPoint=[point[1],point[0]];renderModernFinisherMarker(point,vehicleId);modernFinisherPositions.set(vehicleId,savedPoint);saveVehiclePosition(vehicleId,savedPoint);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
         }
     }
     function getDeployedModernFinisherIds() {
@@ -938,13 +977,13 @@
         modernFinisherBusy.add(vehicleId);let claimedId=null;
         try{
             const base=nearestGraphNode(baseState.coordinates);if(!base)return;
-            const position=modernFinisherPositions.get(vehicleId)||null,origin=position?nearestGraphNode(position):base;if(!origin)return;
+            const position=modernFinisherPositions.get(vehicleId)||readSavedVehiclePosition(vehicleId)||null;if(position)modernFinisherPositions.set(vehicleId,position);const origin=position?nearestGraphNode(position):base;if(!origin)return;
             const activeIds=getDeployedFinisherIds().slice().sort();
             const fleetIndex=activeIds.indexOf(vehicleId);
             const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
             const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing);
             if(!job){
-                if(position){const home=withOffroadEnd(shortestPath(origin.node.key,base.node.key),baseState.coordinates);if(home)await animateModernFinisherAlong(home,vehicleId);modernFinisherPositions.delete(vehicleId);const marker=modernFinisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(vehicleId);}}
+                if(position){const home=withOffroadEnd(shortestPath(origin.node.key,base.node.key),baseState.coordinates);if(home)await animateModernFinisherAlong(home,vehicleId);modernFinisherPositions.delete(vehicleId);clearVehiclePosition(vehicleId);const marker=modernFinisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(vehicleId);}}
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
@@ -962,7 +1001,7 @@
     function startModernFinisherAutomation() {
         const activeIds=new Set(getDeployedModernFinisherIds());
         for(const [id,timer] of modernFinisherTimers){if(!activeIds.has(id)){clearInterval(timer);modernFinisherTimers.delete(id);const marker=modernFinisherMarkers.get(id);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(id);}modernFinisherPositions.delete(id);}}
-        for(const id of activeIds){if(modernFinisherTimers.has(id))continue;modernFinisherTimers.set(id,setInterval(()=>modernFinisherCycle(id),VEHICLE_POLL_MS));modernFinisherCycle(id);}
+        for(const id of activeIds){if(modernFinisherTimers.has(id))continue;const savedPosition=readSavedVehiclePosition(id);if(savedPosition){modernFinisherPositions.set(id,savedPosition);renderModernFinisherMarker([savedPosition[1],savedPosition[0]],id);}modernFinisherTimers.set(id,setInterval(()=>modernFinisherCycle(id),VEHICLE_POLL_MS));modernFinisherCycle(id);}
     }
 
     function updateStatus(message, warning) {
