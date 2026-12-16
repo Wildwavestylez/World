@@ -156,6 +156,23 @@
             " let bez údržby · " + (record.repairLabel || "Stav nevyhodnocen") + " · " + repair;
     }
 
+    function transformerRepairEvidenceLabel(item, saved) {
+        const network = window.WorldElectricalNetwork;
+        const transformer = network && typeof network.getTransformerState === "function"
+            ? network.getTransformerState(item.id) : null;
+        const state = network && typeof network.getState === "function" ? network.getState() : null;
+        const settlement = state?.settlements?.find(entry => entry.id === item.id);
+        const transformerReady = transformer &&
+            transformer.repairClass === "functional" &&
+            Number(transformer.conditionPercent) >= 75;
+        const supplyReady = settlement && settlement.status === "green" &&
+            Number(settlement.supply) >= 99;
+        if (transformerReady && supplyReady) return "🟢 Trafo i přívod opraveny";
+        if (transformerReady) return "🟠 Trafo opraveno · přívod není plný";
+        if (saved?.status === "restored") return "🟢 Oprava evidována";
+        return "🔴 Čeká na opravu";
+    }
+
     function transformerLoadLabel(item) {
         const network = window.WorldElectricalNetwork;
         const record = network && typeof network.getTransformerState === "function"
@@ -210,7 +227,7 @@
             '<div style="margin-top:8px;font-size:13px"><b>Přívod elektřiny:</b> ' + electricalSupplyLabel(item) + '</div>' +
             '<div style="margin-top:6px;font-size:12px"><b>Zatížení trafa:</b> ' + transformerLoadLabel(item) + '</div>' +
             '<div style="margin-top:4px;font-size:12px"><b>Stav trafa:</b> ' + transformerConditionLabel(item) + '</div>' +
-            '<div style="margin-top:6px;font-size:12px"><b>Evidence opravy:</b> ' + (saved?.status === "restored" ? "🟢 Obnovena" : "🔴 Čeká na opravu") + '</div>' +
+            '<div style="margin-top:6px;font-size:12px"><b>Evidence opravy:</b> ' + transformerRepairEvidenceLabel(item, saved) + '</div>' +
             '<div style="margin-top:7px;color:#8a6a22;font-size:10px">Herně generovaný objekt · nikoli ověřená poloha skutečného transformátoru</div></div>';
         const marker = L.marker(position, { icon: transformerIcon(), keyboard: true, title: "Herní trafostanice – " + item.name, zIndexOffset: 500 }).bindPopup(popup, { maxWidth: 260 });
         marker.addTo(currentMap);
