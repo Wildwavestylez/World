@@ -274,30 +274,13 @@ function beginElectricianBasePlacement() {
     const menu = document.getElementById("gameMenu");
     if (menu) menu.open = false;
     const status = document.getElementById("electricianBaseMenuStatus");
-    if (status) status.textContent = "Klikni přímo na budovu v mapě (např. JZD nebo fabriku).";
-    alert("Vyber na mapě opuštěnou budovu, například areál JZD nebo továrny. Potom se ověří, zda nejde o budovu už obsazenou jiným herním objektem.");
+    if (status) status.textContent = "Klikni na volné místo uvnitř území; hra hlídá odstup od ostatních herních objektů.";
+    alert("Vyber libovolné volné místo uvnitř území. Hra kontroluje pouze kolizi s ostatními herními objekty, například transformátory; OpenStreetMap k tomu nepotřebujeme.");
 }
 function distanceMeters(a,b) {
     const rad=x=>x*Math.PI/180, p1=rad(a[0]),p2=rad(b[0]),dp=rad(b[0]-a[0]),dl=rad(b[1]-a[1]);
     const h=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;
     return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h));
-}
-function pointInBuilding(point, ring) {
-    let inside=false;
-    for(let i=0,j=ring.length-1;i<ring.length;j=i++) {
-        const xi=ring[i].lon, yi=ring[i].lat, xj=ring[j].lon, yj=ring[j].lat;
-        const crosses=((yi>point[0])!==(yj>point[0])) && (point[1]<(xj-xi)*(point[0]-yi)/(yj-yi+1e-15)+xi);
-        if(crosses) inside=!inside;
-    }
-    return inside;
-}
-async function findOsmBuildingAt(point) {
-    const query='[out:json][timeout:12];way(around:25,'+point[0]+','+point[1]+')[building];out geom;';
-    const response=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:"data="+encodeURIComponent(query)});
-    if(!response.ok) throw new Error("OpenStreetMap teď neodpovídá (HTTP "+response.status+").");
-    const data=await response.json();
-    const matches=(data.elements||[]).filter(item=>item.geometry&&item.geometry.length>=4&&pointInBuilding(point,item.geometry));
-    return matches.sort((a,b)=>Math.abs((Number(a.tags?.["building:levels"])||1)-(Number(b.tags?.["building:levels"])||1)))[0]||null;
 }
 function hasExistingGameBuilding(point) {
     let occupied=false;
@@ -308,21 +291,18 @@ function hasExistingGameBuilding(point) {
     });
     return occupied;
 }
-async function confirmElectricianBasePlacement(point) {
+function confirmElectricianBasePlacement(point) {
     const status=document.getElementById("electricianBaseMenuStatus");
-    if(status) status.textContent="Ověřuji budovu v OpenStreetMap…";
-    if(!isPointInPolygon(point,polygonPoints)) throw new Error("Budova musí ležet uvnitř již objeveného území.");
-    if(hasExistingGameBuilding(point)) throw new Error("Tady už je umístěný jiný herní objekt. Vyber jinou budovu.");
-    const building=await findOsmBuildingAt(point);
-    if(!building) throw new Error("Na tomto místě jsem nenašel půdorys budovy v OpenStreetMap. Klikni přímo dovnitř budovy.");
-    if(hasExistingGameBuilding(point)) throw new Error("Tuto budovu mezitím obsadil jiný herní objekt.");
+    if(status) status.textContent="Kontroluji volné místo na herní mapě…";
+    if(!isPointInPolygon(point,polygonPoints)) throw new Error("Základna musí ležet uvnitř již objeveného území.");
+    if(hasExistingGameBuilding(point)) throw new Error("Tady už stojí jiný herní objekt (například transformátor). Vyber místo alespoň 22 metrů od něj.");
     if(typeof window.getWorldWalletBalance!=="function"||window.getWorldWalletBalance()<1000) throw new Error("Na koupi základny potřebuješ 1 000 Kč.");
-    if(!confirm("Převzít tuto opuštěnou budovu jako elektrikářskou základnu za 1 000 Kč?")) {
-        if(status) status.textContent="Výběr můžeš zopakovat na jiné budově.";
+    if(!confirm("Umístit elektrikářskou základnu na toto volné místo za 1 000 Kč?")) {
+        if(status) status.textContent="Výběr můžeš zopakovat na jiném místě.";
         return;
     }
     if(!window.spendWorldWallet(1000)) throw new Error("V pokladně už nemáš dostatek peněz.");
-    electricianBaseState={id:"electrician-base-1",coordinates:point,osmWayId:building.id,buildingType:building.tags?.building||"yes",name:building.tags?.name||"Opuštěný areál",cost:1000,createdAt:Date.now(),version:1};
+    electricianBaseState={id:"electrician-base-1",coordinates:point,cost:1000,createdAt:Date.now(),version:2};
     localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
     electricianBasePlacementMode=false;
     renderElectricianBase();
