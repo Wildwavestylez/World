@@ -45,12 +45,31 @@
     vehicle.updatedAt = Date.now();
     localStorage.setItem(BASE_KEY, JSON.stringify(base));
   }
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, ch => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+  function cargoCount() {
+    const vehicle = getVehicle(readBase());
+    return Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle && vehicle.cargoParts) || 0)));
+  }
+  function updateMarkerPopup(status, task) {
+    if (!marker) return;
+    marker.setPopupContent(
+      "<b>🚗 Škoda Felicia – servis trafostanic</b><br>" +
+      "Stav: " + escapeHtml(status) + "<br>" +
+      "Součástky v kufru: <b>" + cargoCount() + "/" + CARGO_CAPACITY + " ks</b><br>" +
+      escapeHtml(task || "")
+    );
+  }
   function show(status, task) {
     const a = document.getElementById("electricianFeliciaStatus");
     const b = document.getElementById("electricianFeliciaTask");
     if (a) a.textContent = "🚗 Felicia: " + status;
-    if (b) b.textContent = task || "";
+    if (b) b.textContent = (task || "") + " · Součástky v kufru: " + cargoCount() + "/" + CARGO_CAPACITY + " ks.";
     saveVehicle(status, task);
+    updateMarkerPopup(status, task);
   }
   function renderVehicle(point) {
     const icon = L.divIcon({
@@ -253,9 +272,8 @@
       latestVehicle.lastRepairAt = Date.now();
       localStorage.setItem(BASE_KEY, JSON.stringify(latestBase));
       updateWarehouseDisplay();
-      show("oprava dokončena", target.name + " · " + job.label + " oprava hotová · " +
-        job.cost.toLocaleString("cs-CZ") + " Kč · spotřebováno " + job.parts + " ks · kufr " +
-        latestVehicle.cargoParts + "/" + CARGO_CAPACITY + ".");
+      show("oprava dokončena", "Cíl: trafostanice " + target.name + " · " + job.label + " oprava hotová · " +
+        job.cost.toLocaleString("cs-CZ") + " Kč · spotřebováno " + job.parts + " ks.");
       await returnHome(basePoint, position);
     } catch (error) {
       console.warn("ELEKTRIKÁŘSKÁ FELICIA:", error);
