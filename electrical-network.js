@@ -139,6 +139,21 @@
     return record;
   }
 
+  function inheritedLineWear(id) {
+    const ageRoll = roll("line-age:" + id);
+    const conditionRoll = roll("line-condition-v1:" + id);
+    let conditionPercent;
+    if (conditionRoll < 0.15) conditionPercent = 75 + Math.floor(conditionRoll / 0.15 * 26);
+    else if (conditionRoll < 0.30) conditionPercent = 50 + Math.floor((conditionRoll - 0.15) / 0.15 * 25);
+    else if (conditionRoll < 0.95) conditionPercent = 25 + Math.floor((conditionRoll - 0.30) / 0.65 * 25);
+    else conditionPercent = Math.floor((conditionRoll - 0.95) / 0.05 * 25);
+    return {
+      yearsWithoutMaintenance: 20 + Math.floor(ageRoll * 11),
+      conditionPercent: Math.max(0, Math.min(100, conditionPercent)),
+      lineWearModelVersion: 1
+    };
+  }
+
   function lineFaultProfile(id, conditionPercent) {
     const value = roll("line-fault-type:" + id);
     let type;
@@ -166,7 +181,7 @@
   }
   async function applyInheritedLineWear(edge) {
     if (!edge.inheritedWearApplied) {
-      const wear = inheritedWear(edge.id, "line");
+      const wear = inheritedLineWear(edge.id);
       Object.assign(edge, wear);
       edge.inheritedWearApplied = true;
       edge.wearModelVersion = 3;
@@ -175,19 +190,22 @@
       Object.assign(edge, lineFaultProfile(edge.id, edge.conditionPercent));
       await put(edge);
     }
+    delete edge.repairClass;
+    delete edge.repairLabel;
+    delete edge.repairSeconds;
+    delete edge.spareParts;
   }
   function makeEdge(parent, child) {
     const id = "v1:" + parent.id + "=>" + child.id;
-    const broken = false;
     const from = { lat: parent.transformerCoordinates[0], lon: parent.transformerCoordinates[1] };
     const to = { lat: child.transformerCoordinates[0], lon: child.transformerCoordinates[1] };
+    const wear = inheritedLineWear(id);
     return {
       id, fromId: parent.id, toId: child.id, fromName: parent.name, toName: child.name,
       from, to, lengthKm: Number(km(from, to).toFixed(3)),
-      // New links start as unverified: the real condition of the line and transformers is unknown.
-      status: "orange",
-      ...inheritedWear(id, "line"),
-      ...lineFaultProfile(id, inheritedWear(id, "line").conditionPercent),
+      // New links use their own power-line wear and fault model, independent of transformers.
+      ...wear,
+      ...lineFaultProfile(id, wear.conditionPercent),
       inheritedWearApplied: true,
       wearModelVersion: 3,
       generated: true, createdAt: Date.now()
@@ -358,7 +376,7 @@
       const a = byId.get(edge.fromId), b = byId.get(edge.toId);
       if (!a || !b) continue;
       if (!edge.wearModelVersion || edge.wearModelVersion < 3) {
-        if (!edge.lastRepairAt && edge.fault?.status !== "repaired") Object.assign(edge, inheritedWear(edge.id, "line"));
+        if (!edge.lastRepairAt && edge.fault?.status !== "repaired") Object.assign(edge, inheritedLineWear(edge.id));
         edge.wearModelVersion = 3;
         edge.inheritedWearApplied = true;
         await put(edge);
