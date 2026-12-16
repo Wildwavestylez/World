@@ -365,6 +365,8 @@
     }
 
     window.WorldSettlements = {
+        getSettlements() { return Array.from(knownSettlements.values()).filter(isInhabitedSettlement); },
+        getTransformers() { return Array.from(transformerStates.values()).map(item => ({...item})); },
         scanExpansionPoint(point, territory, leafletMap) {
             if (!Array.isArray(point) || point.length < 2) return;
             if (Array.isArray(territory)) currentTerritory = territory;
