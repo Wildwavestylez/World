@@ -190,11 +190,19 @@
     busy = true;
     const basePoint = base.coordinates.slice(0, 2).map(Number);
     try {
-      const cargoParts = loadCargoAtBase(base);
-      updateWarehouseDisplay();
+      const currentBase = readBase();
+      const currentVehicle = getVehicle(currentBase);
+      let cargoParts = Math.max(0, Math.min(CARGO_CAPACITY,
+        Math.floor(Number(currentVehicle && currentVehicle.cargoParts) || 0)));
+      const currentPoint = position ? position.slice() : basePoint.slice();
+      const warehouseBeforeDispatch = readWarehouse();
+      const availableForDispatch = cargoParts +
+        Math.max(0, Math.floor(Number(warehouseBeforeDispatch.powerLineParts) || 0));
       const jobs = window.WorldElectricalNetwork.getPowerLineRepairJobs();
-      const candidates = candidatesFor(basePoint, jobs, cargoParts);
+      const candidates = candidatesFor(currentPoint, jobs,
+        Math.min(CARGO_CAPACITY, availableForDispatch));
       if (!candidates.length) {
+        updateWarehouseDisplay();
         if (position) await returnHome(basePoint, position);
         else {
           renderVehicle([basePoint[1], basePoint[0]], true);
@@ -204,8 +212,28 @@
         }
         return;
       }
+
       const job = candidates[0];
       const target = job.edge;
+      // If the current load cannot cover this job, return to base first.
+      // The next service cycle will refill the truck and dispatch it again.
+      if (job.parts > cargoParts && position) {
+        show("vrací se na základnu", "Pro další opravu je potřeba doplnit součástky. Servisní auto veze " +
+          cargoParts + "/" + CARGO_CAPACITY + " ks.");
+        await returnHome(basePoint, position);
+        return;
+      }
+      if (!position && job.parts > cargoParts) {
+        cargoParts = loadCargoAtBase(base);
+        updateWarehouseDisplay();
+      }
+      if (cargoParts < job.parts) {
+        show("čeká na součástky", "Pro opravu úseku " +
+          [target.fromName, target.toName].filter(Boolean).join(" → ") +
+          " chybí " + (job.parts - cargoParts) + " ks. Součástky zůstávají ve skladu.");
+        return;
+      }
+
       show("na cestě", target.lineFaultLabel + " · " + (job.route.distanceM / 1000).toFixed(2) +
         " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
       if (!await animate(job.route)) throw new Error("Trasa k poruše vedení není průjezdná.");
@@ -241,9 +269,10 @@
       updateWarehouseDisplay();
       const sectionName = [target.fromName, target.toName].filter(Boolean).join(" → ");
       show("oprava dokončena", (sectionName ? "Úsek: " + sectionName + " · " : "") +
-        target.lineFaultLabel + " · spotřebováno " + job.parts + " ks.");
-      await returnHome(basePoint, position, "Poslední oprava úseku: " +
-        [target.fromName, target.toName].filter(Boolean).join(" → ") + ".");
+        target.lineFaultLabel + " · spotřebováno " + job.parts +
+        " ks. Auto pokračuje z tohoto místa k další poruše.");
+      // Stay at the repaired section; next poll selects the nearest remaining
+      // repair job. Return home only when stock must be replenished or no jobs remain.
     } catch (error) {
       console.warn("SERVISNÍ AUTO ELEKTRICKÉHO VEDENÍ:", error);
       show("čeká", "Výjezd se nepodařilo dokončit: " + (error.message || "neznámá chyba"));
