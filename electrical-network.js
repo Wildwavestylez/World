@@ -364,6 +364,11 @@
       Number.isFinite(Number(item.transformerCoordinates[1]))
     );
     const byId = new Map(visibleNodes.map(item => [item.id, item]));
+    if (!visibleNodes.length) return;
+    if (!byId.has(sourceId)) {
+      sourceId = visibleNodes[0].id;
+      await putMeta({ id: "power-source", settlementId: sourceId, updatedAt: Date.now() });
+    }
     const visibleIds = new Set(byId.keys());
     const parent = new Map(visibleNodes.map(item => [item.id, item.id]));
     function findRoot(id) {
