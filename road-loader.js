@@ -1096,7 +1096,7 @@
     }
 
     window.WorldRoads = {
-        getSegments() { return Array.from(segmentObjects.values()).map(segment => ({ id: segment.id, highway: segment.highway, coordinates: segment.coordinates.map(point => point.slice()), lengthM: segment.lengthM })); },
+        getSegments() { return Array.from(segmentObjects.values()).map(segment => ({ id: segment.id, highway: segment.highway, coordinates: segment.coordinates.map(point => point.slice()), lengthM: segment.lengthM, condition: segmentStates.get(segment.id) || "red" })); },
         getRoute(from, to) {
             const start = nearestGraphNode(from), end = nearestGraphNode(to);
             if (!start || !end) return null;
