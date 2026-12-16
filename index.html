@@ -120,6 +120,7 @@
         <div style="width:min(480px,100%);background:#fff;border-radius:16px;padding:18px;box-sizing:border-box;box-shadow:0 16px 48px #0005">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="electricianBaseDialogTitle" style="margin:0">⚡ Elektrikářská základna</h2><button type="button" onclick="closeElectricianBaseDialog()" style="padding:8px 12px;border:0;border-radius:8px">✕</button></div>
             <p id="electricianBaseFleetStatus" style="font-size:14px;color:#46515c">Zatím nemáš sběrné vozidlo.</p>
+            <div id="scrapCollectionStatus" aria-live="polite" style="margin:-4px 0 12px;padding:9px 10px;border-radius:8px;background:#eef3f6;color:#46515c;font-size:12px;line-height:1.45">Svoz šrotu čeká na sběrnou Multikáru a načtené silnice.</div>
             <section style="padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
                 <div style="font-weight:700">🚚 Sběrná Multikára</div>
                 <div style="font-size:13px;color:#536273;margin:6px 0">Vozidlo určené pro budoucí svoz železného šrotu. Zatím bude zaparkované v areálu základny.</div>
@@ -1591,7 +1592,7 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20261211-1"></script>
-<script src="./scrap-system.js?v=20261216-1"></script>
+<script src="./road-loader.js?v=20261216-2"></script>
+<script src="./scrap-system.js?v=20261216-2"></script>
 </body>
 </html>
