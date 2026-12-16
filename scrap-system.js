@@ -2,8 +2,8 @@
 (() => {
 "use strict";
 const DB="world-scrap-cache", STORE="piles", markers=new Map(), records=new Map();
-const CAPACITY_KG=55, CYCLE_MS=30000, WAREHOUSE_KEY="worldElectricianWarehouseState";
-let dbPromise=null,mapRef=null,busy=false,collectionBusy=false,vehicleMarker=null,vehicleTimer=null;
+const DEFAULT_CAPACITY_KG=55, CYCLE_MS=30000, WAREHOUSE_KEY="worldElectricianWarehouseState";
+let dbPromise=null,mapRef=null,busy=false,collectionBusy=false,vehicleMarkers=new Map(),vehicleTimer=null;
 function openDb(){if(dbPromise)return dbPromise;dbPromise=new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:"id"});};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});return dbPromise;}
 async function readAll(){const db=await openDb();return new Promise((resolve,reject)=>{const r=db.transaction(STORE,"readonly").objectStore(STORE).getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error);});}
 async function save(items){if(!items.length)return;const db=await openDb();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");items.forEach(x=>tx.objectStore(STORE).put(x));tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});}
@@ -24,20 +24,50 @@ function generateTransformers(transformers,existing){const out=[];for(const t of
 const id="transformer:"+t.id+":electrical";if(!existing.has(id)&&rnd(id+":spawn")<.24){const a=rnd(id+":angle")*Math.PI*2,p=[c[1]+Math.cos(a)*58/110540,c[0]+Math.sin(a)*58/(111320*Math.max(.2,Math.cos(c[1]*Math.PI/180)))];if(inside(p)&&!occupied(p,25)&&!near(p,[...existing.values()],12,x=>x.coordinates)){const x=pile(id,"electrical",p,5+Math.floor(rnd(id+":kg")*16),"transformer");out.push(x);existing.set(id,x);}}}return out;}
 async function refresh(){if(busy||!mapRef||!window.WorldRoads||!window.WorldSettlements)return;busy=true;try{const segs=window.WorldRoads.getSegments(),sett=window.WorldSettlements.getSettlements(),traf=window.WorldSettlements.getTransformers(),existing=new Map(records),added=generateRoads(segs,sett,existing);added.push(...generateTransformers(traf,existing));if(added.length){await save(added);added.forEach(x=>records.set(x.id,x));}records.forEach(render);}catch(e){console.warn("WORLD SCRAP:",e);}finally{busy=false;}}
 function baseState(){try{return JSON.parse(localStorage.getItem("worldElectricianBaseState")||"null");}catch(_){return null;}}
-function hasVehicle(){const b=baseState();return !!(b&&Array.isArray(b.vehicles)&&b.vehicles.some(v=>v&&v.type==="scrap-multicar"));}
+function scrapVehicles(){const b=baseState();return b&&Array.isArray(b.vehicles)?b.vehicles.filter(v=>v&&((v.type==="scrap-multicar")||(v.type==="scrap-small-tractor")||(v.type==="scrap-large-tractor"))):[];}
+function hasVehicle(){return scrapVehicles().length>0;}
+function vehicleCapacity(v){const saved=Number(v.cargoCapacityKg);if(Number.isFinite(saved)&&saved>0)return saved;if(v.type==="scrap-large-tractor")return 350;if(v.type==="scrap-small-tractor")return 150;return DEFAULT_CAPACITY_KG;}
+function vehicleEmoji(v){return v.type==="scrap-large-tractor"?"🚜":v.type==="scrap-small-tractor"?"🚜":"🚚";}
 function status(text){const n=document.getElementById("scrapCollectionStatus");if(n)n.textContent=text;}
-function renderVehicle(point){const ico=L.divIcon({className:"scrap-multicar-marker",html:'<div style="position:relative;font-size:29px;line-height:32px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚚<span style="position:absolute;right:-7px;top:-7px;font-size:13px;background:#fff;border-radius:50%;line-height:16px;width:16px;height:16px;text-align:center;text-shadow:none">♻️</span></div>',iconSize:[42,40],iconAnchor:[21,20]});if(!vehicleMarker)vehicleMarker=L.marker([point[1],point[0]],{icon:ico,interactive:false,zIndexOffset:1100}).addTo(mapRef);else vehicleMarker.setLatLng([point[1],point[0]]);}
-async function animate(route){const coords=route&&route.coordinates;if(!coords||coords.length<2)return;for(let i=1;i<coords.length;i++){const a=coords[i-1],b=coords[i],fromKey=route.keys?.[i-1],toKey=route.keys?.[i];let speed=window.WorldRoads.getVehicleSpeed("multicar",fromKey,toKey);if(!Number.isFinite(speed)||speed<=0)speed=12/3.6;const duration=Math.max(180,dist(a,b)/speed*1000),start=performance.now();await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-start)/duration);renderVehicle([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});}}
+function renderVehicle(point,vehicle){const id=vehicle&&vehicle.id||"scrap-multicar";const ico=L.divIcon({className:"scrap-collection-vehicle",html:'<div style="position:relative;font-size:29px;line-height:32px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">'+vehicleEmoji(vehicle)+'<span style="position:absolute;right:-7px;top:-7px;font-size:13px;background:#fff;border-radius:50%;line-height:16px;width:16px;height:16px;text-align:center;text-shadow:none">♻️</span></div>',iconSize:[42,40],iconAnchor:[21,20]});let marker=vehicleMarkers.get(id);if(!marker){marker=L.marker([point[1],point[0]],{icon:ico,interactive:false,zIndexOffset:1100}).addTo(mapRef);vehicleMarkers.set(id,marker);}else marker.setLatLng([point[1],point[0]]);}
+async function animate(route,vehicle){const coords=route&&route.coordinates;if(!coords||coords.length<2)return;for(let i=1;i<coords.length;i++){const a=coords[i-1],b=coords[i],fromKey=route.keys?.[i-1],toKey=route.keys?.[i];let speed=window.WorldRoads.getVehicleSpeed("multicar",fromKey,toKey);if(!Number.isFinite(speed)||speed<=0)speed=12/3.6;const duration=Math.max(180,dist(a,b)/speed*1000),start=performance.now();await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-start)/duration);renderVehicle([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],vehicle);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});}}
 function warehouseDeposit(load){let w;try{w=JSON.parse(localStorage.getItem(WAREHOUSE_KEY)||"null")||{};}catch(_){w={};}w=Object.assign({version:1,ironScrapKg:0,electricalScrapKg:0,transformerParts:0,powerLineParts:0},w);w.ironScrapKg=Number(w.ironScrapKg)||0;w.electricalScrapKg=Number(w.electricalScrapKg)||0;w.ironScrapKg+=load.iron;w.electricalScrapKg+=load.electrical;localStorage.setItem(WAREHOUSE_KEY,JSON.stringify(w));}
-function nearestPile(from,excluded){let best=null;for(const x of records.values()){if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id))continue;const route=window.WorldRoads.getRoute([from[1],from[0]],[x.coordinates[1],x.coordinates[0]]);if(route&&(!best||route.distanceM<best.route.distanceM))best={pile:x,route};}return best;}
-async function collectionCycle(){if(collectionBusy||!mapRef||!window.WorldRoads||!hasVehicle())return;const b=baseState();if(!b||!Array.isArray(b.coordinates))return;collectionBusy=true;let load={iron:0,electrical:0},total=0,position=[b.coordinates[1],b.coordinates[0]],excluded=new Set();try{status("Multikára vyráží ze základny…");
-while(total<CAPACITY_KG){const job=nearestPile(position,excluded);if(!job)break;excluded.add(job.pile.id);status("Multikára jede pro "+(job.pile.type==="electrical"?"elektrošrot":"železný šrot")+" · naloženo "+total+"/"+CAPACITY_KG+" kg");await animate(job.route);position=job.route.coordinates[job.route.coordinates.length-1];const current=records.get(job.pile.id);if(!current||current.status!=="available")continue;const amount=Math.min(current.kilograms,CAPACITY_KG-total);current.kilograms=Math.max(0,Number((current.kilograms-amount).toFixed(2)));if(current.type==="electrical")load.electrical+=amount;else load.iron+=amount;total+=amount;if(current.kilograms<=0)current.status="collected";current.updatedAt=Date.now();await save([current]);updatePileMarker(current);status("Naloženo "+total.toFixed(1)+"/"+CAPACITY_KG+" kg · pokračuji k další hromadě…");}
-if(total>0){const home=window.WorldRoads.getRoute([position[1],position[0]],b.coordinates);if(!home){status("Náklad čeká: cesta zpět do základny zatím není v silniční cache.");return;}status("Plný náklad "+total.toFixed(1)+" kg · Multikára se vrací na základnu…");await animate(home);warehouseDeposit(load);status("Svoz dokončen: "+load.iron.toFixed(1)+" kg železného šrotu a "+load.electrical.toFixed(1)+" kg elektrošrotu přesunuto do skladu.");}
-else status("Multikára je na základně. V dosahu silniční sítě zatím není dostupný šrot.");
-}catch(e){console.warn("WORLD SCRAP COLLECTION:",e);status("Svoz se nepodařilo dokončit; uložené hromady zůstaly zachované.");}finally{collectionBusy=false;const latest=baseState();if(latest&&latest.vehicles){const v=latest.vehicles.find(x=>x.type==="scrap-multicar");if(v){v.status="parked";localStorage.setItem("worldElectricianBaseState",JSON.stringify(latest));}}if(latest&&Array.isArray(latest.coordinates))renderVehicle([latest.coordinates[1],latest.coordinates[0]]);}}
-function startCollection(){if(vehicleTimer)clearInterval(vehicleTimer);const b=baseState();if(!hasVehicle()||!b||!Array.isArray(b.coordinates)||b.coordinates.length<2)return;renderVehicle([b.coordinates[1],b.coordinates[0]]);vehicleTimer=setInterval(collectionCycle,CYCLE_MS);collectionCycle();}
-async function init(){mapRef=map;const b=baseState();if(hasVehicle()&&b&&Array.isArray(b.coordinates)&&b.coordinates.length>=2)renderVehicle([b.coordinates[1],b.coordinates[0]]);try{(await readAll()).forEach(x=>records.set(x.id,x));}catch(e){console.warn("WORLD SCRAP cache:",e);}try{await refresh();}catch(e){console.warn("WORLD SCRAP refresh:",e);}startCollection();}
-window.WorldScrap={refresh,getPiles:()=>Array.from(records.values()).map(x=>({...x})),runCollection:collectionCycle};
+function nearestPile(from,excluded,focus){let best=null;for(const x of records.values()){if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id))continue;if(focus==="iron"&&x.type!=="iron")continue;if(focus==="electrical"&&x.type!=="electrical")continue;const route=window.WorldRoads.getRoute([from[1],from[0]],[x.coordinates[1],x.coordinates[0]]);if(route&&(!best||route.distanceM<best.route.distanceM))best={pile:x,route};}return best;}
+async function collectWithVehicle(vehicle,base){
+let load={iron:0,electrical:0},total=0,capacity=vehicleCapacity(vehicle),position=[base.coordinates[1],base.coordinates[0]],excluded=new Set();
+vehicle.status="deployed";localStorage.setItem("worldElectricianBaseState",JSON.stringify(base));
+try{
+status(vehicle.name+" vyráží ze základny…");
+while(total<capacity){
+const job=nearestPile(position,excluded,vehicle.scrapFocus||"all");if(!job)break;
+excluded.add(job.pile.id);
+status(vehicle.name+" jede pro "+(job.pile.type==="electrical"?"elektrošrot":"železný šrot")+" · "+total.toFixed(1)+"/"+capacity+" kg");
+await animate(job.route,vehicle);position=job.route.coordinates[job.route.coordinates.length-1];
+const current=records.get(job.pile.id);if(!current||current.status!=="available")continue;
+const amount=Math.min(current.kilograms,capacity-total);
+current.kilograms=Math.max(0,Number((current.kilograms-amount).toFixed(2)));
+if(current.type==="electrical")load.electrical+=amount;else load.iron+=amount;
+total+=amount;if(current.kilograms<=0)current.status="collected";current.updatedAt=Date.now();await save([current]);updatePileMarker(current);
+}
+if(total>0){
+const home=window.WorldRoads.getRoute([position[1],position[0]],base.coordinates);
+if(!home){status(vehicle.name+": náklad čeká, cesta zpět do základny není dostupná.");return;}
+status(vehicle.name+" veze "+total.toFixed(1)+" kg šrotu a vrací se…");await animate(home,vehicle);warehouseDeposit(load);
+status(vehicle.name+" dokončil svoz: "+load.iron.toFixed(1)+" kg železného a "+load.electrical.toFixed(1)+" kg elektrošrotu.");
+}else status(vehicle.name+" je připraven. V dosahu zatím není šrot odpovídající zaměření.");
+}finally{vehicle.status="parked";localStorage.setItem("worldElectricianBaseState",JSON.stringify(base));renderVehicle([base.coordinates[1],base.coordinates[0]],vehicle);}
+}
+async function collectionCycle(){
+if(collectionBusy||!mapRef||!window.WorldRoads||!hasVehicle())return;
+const base=baseState();if(!base||!Array.isArray(base.coordinates))return;
+collectionBusy=true;
+try{for(const vehicle of scrapVehicles()){const latest=baseState();if(!latest||!Array.isArray(latest.coordinates))break;const current=latest.vehicles.find(v=>v.id===vehicle.id);if(current)await collectWithVehicle(current,latest);}}
+catch(e){console.warn("WORLD SCRAP COLLECTION:",e);status("Svoz se nepodařilo dokončit; uložené hromady zůstaly zachované.");}
+finally{collectionBusy=false;}
+}
+function startCollection(){if(vehicleTimer)clearInterval(vehicleTimer);const b=baseState();if(!hasVehicle()||!b||!Array.isArray(b.coordinates)||b.coordinates.length<2)return;scrapVehicles().forEach(v=>renderVehicle([b.coordinates[1],b.coordinates[0]],v));vehicleTimer=setInterval(collectionCycle,CYCLE_MS);collectionCycle();}
+async function init(){mapRef=map;const b=baseState();if(hasVehicle()&&b&&Array.isArray(b.coordinates)&&b.coordinates.length>=2)scrapVehicles().forEach(v=>renderVehicle([b.coordinates[1],b.coordinates[0]],v));try{(await readAll()).forEach(x=>records.set(x.id,x));}catch(e){console.warn("WORLD SCRAP cache:",e);}try{await refresh();}catch(e){console.warn("WORLD SCRAP refresh:",e);}startCollection();}
+window.WorldScrap={refresh,getPiles:()=>Array.from(records.values()).map(x=>({...x})),runCollection:collectionCycle,setVehicleFocus:(id,focus)=>{const b=baseState();const v=b&&b.vehicles&&b.vehicles.find(x=>x.id===id);if(!v||!["all","iron","electrical"].includes(focus))return false;v.scrapFocus=focus;localStorage.setItem("worldElectricianBaseState",JSON.stringify(b));return true;}};
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
 setInterval(refresh,10000);
 setInterval(()=>{if(!vehicleTimer&&hasVehicle())startCollection();},5000);
