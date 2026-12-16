@@ -214,11 +214,20 @@
   function safe(value) {
     return String(value || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   }
+  function ensureElectricalPane() {
+    if (!mapRef) return;
+    if (!mapRef.getPane("worldElectricalNetworkPane")) {
+      const pane = mapRef.createPane("worldElectricalNetworkPane");
+      pane.style.zIndex = "650";
+    }
+  }
   function lineStyle(edge) {
     const status = statusOf(edge);
     return {
+      pane: "worldElectricalNetworkPane",
       color: status === "red" ? "#c43b35" : status === "orange" ? "#d97706" : "#238348",
-      weight: 4, opacity: 0.95, dashArray: status === "red" ? "7 7" : status === "orange" ? "5 5" : "2 8"
+      weight: 4, opacity: 1, lineCap: "round", lineJoin: "round",
+      dashArray: status === "red" ? "8 6" : status === "orange" ? "7 5" : "8 7"
     };
   }
   function popupHtml(edge) {
@@ -234,6 +243,7 @@
   }
   function draw(edge, byId) {
     if (!mapRef) return;
+    ensureElectricalPane();
     const a = byId.get(edge.fromId), b = byId.get(edge.toId);
     if (!a || !b) return;
     const from = edge.from || { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] };
@@ -263,7 +273,7 @@
         iconSize: [31, 31], iconAnchor: [15, 15]
       });
       if (!marker) {
-        marker = L.marker([point.lat, point.lon], { icon, title: edge.lineFaultLabel || "Porucha elektrického vedení", zIndexOffset: 700 });
+        marker = L.marker([point.lat, point.lon], { pane: "markerPane", icon, title: edge.lineFaultLabel || "Porucha elektrického vedení", zIndexOffset: 700 });
         faults.set(edge.id, marker);
       } else {
         marker.setLatLng([point.lat, point.lon]);
