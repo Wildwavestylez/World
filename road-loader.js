@@ -17,6 +17,7 @@
     };
     const REPAIR_DURATION_MS = 15000; // Multikára: 15 sekund na 200m úsek.
     const VEHICLE_POLL_MS = 5000;
+    const TERRAIN_SPEED_MPS = 10 / 3.6;
     const LIAZ_REPAIR_DURATION_MS = 8000;
     const LIAZ_REPAIR_COST_PER_200M = 40;
     const FINISHER_SPEED_MPS = 18 / 3.6;
@@ -399,6 +400,21 @@
         return best ? { node: best, distance: bestDistance } : null;
     }
 
+    // Připojí skutečnou polohu vozidla k silniční trase terénním úsekem.
+    // Souřadnice polohy jsou ve formátu [lat, lon], silniční graf [lon, lat].
+    function withOffroadStart(path, location) {
+        if (!path || !path.coordinates || !path.coordinates.length || !Array.isArray(location)) return path;
+        const point = [location[1], location[0]];
+        if (haversine(point, path.coordinates[0]) <= 1) return path;
+        return { ...path, coordinates: [point, ...path.coordinates], keys: [null, ...(path.keys || [])] };
+    }
+    function withOffroadEnd(path, location) {
+        if (!path || !path.coordinates || !path.coordinates.length || !Array.isArray(location)) return path;
+        const point = [location[1], location[0]];
+        if (haversine(path.coordinates[path.coordinates.length - 1], point) <= 1) return path;
+        return { ...path, coordinates: [...path.coordinates, point], keys: [...(path.keys || []), null] };
+    }
+
     function shortestPath(startKey, endKey) {
         if (!roadGraph.has(startKey) || !roadGraph.has(endKey)) return null;
         const distances = new Map([[startKey, 0]]);
@@ -473,6 +489,7 @@
     }
 
     function roadSpeedMps(vehicleType, fromKey, toKey) {
+        if (fromKey == null || toKey == null) return TERRAIN_SPEED_MPS;
         const node = roadGraph.get(fromKey);
         const edge = node?.edges.find(item => item.to === toKey);
         const condition = edge ? (segmentStates.get(edge.segmentId) || "red") : "red";
@@ -485,8 +502,8 @@
         for (let i = 1; i < coords.length; i++) {
             const a = coords[i - 1], b = coords[i];
             const length = haversine(a, b);
-            const fromKey = path.keys?.[i - 1] || graphNodeKey(a);
-            const toKey = path.keys?.[i] || graphNodeKey(b);
+            const fromKey = path.keys?.[i - 1] ?? graphNodeKey(a);
+            const toKey = path.keys?.[i] ?? graphNodeKey(b);
             const speed = roadSpeedMps("multicar", fromKey, toKey);
             const duration = Math.max(180, length / speed * 1000);
             const started = performance.now();
@@ -648,7 +665,7 @@
         }
         const currentNode = vehiclePosition ? nearestGraphNode(vehiclePosition) : nearest;
         if (!currentNode) return;
-        const path = shortestPath(currentNode.node.key, nearest.node.key);
+        const path = withOffroadEnd(shortestPath(currentNode.node.key, nearest.node.key), baseState.coordinates);
         if (path) {
             updateVehiclePanel("vrací se do základny", "Nedostatek prostředků nebo žádná další práce.");
             await animateVehicleAlong(path);
@@ -672,6 +689,8 @@
             if (!origin) return;
             const preferredBearing = preferredFleetBearing("vehicle-multicar-1", true);
             const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
+            if (job) job.path = withOffroadStart(job.path, position || baseState.coordinates);
+            if (job) job.path = withOffroadStart(job.path, vehiclePosition || baseState.coordinates);
             if (!job) {
                 await returnToBase();
                 updateVehiclePanel("v základně", "V dostupné silniční síti není žádný volný červený úsek.");
@@ -731,8 +750,8 @@
         if (!coords || coords.length < 2) return;
         for (let i = 1; i < coords.length; i++) {
             const a = coords[i - 1], b = coords[i];
-            const fromKey = path.keys?.[i - 1] || graphNodeKey(a);
-            const toKey = path.keys?.[i] || graphNodeKey(b);
+            const fromKey = path.keys?.[i - 1] ?? graphNodeKey(a);
+            const toKey = path.keys?.[i] ?? graphNodeKey(b);
             const speed = roadSpeedMps("liaz", fromKey, toKey);
             const duration = Math.max(180, haversine(a, b) / speed * 1000);
             const started = performance.now();
@@ -788,7 +807,7 @@
             const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
             if (!job) {
                 if (position) {
-                    const home = shortestPath(origin.node.key, base.node.key);
+                    const home = withOffroadEnd(shortestPath(origin.node.key, base.node.key), baseState.coordinates);
                     if (home) await animateLiazAlong(home, vehicleId);
                     liazPositions.delete(vehicleId);
                     const marker = liazMarkers.get(vehicleId);
@@ -852,7 +871,7 @@
     async function animateFinisherAlong(path, vehicleId) {
         const coords=path.coordinates; if(!coords||coords.length<2)return;
         for(let i=1;i<coords.length;i++){
-            const from=coords[i-1],to=coords[i],duration=Math.max(180,haversine(from,to)/FINISHER_SPEED_MPS*1000),started=performance.now();
+            const from=coords[i-1],to=coords[i],fromKey=path.keys?.[i-1]??graphNodeKey(from),toKey=path.keys?.[i]??graphNodeKey(to),speed=(fromKey==null||toKey==null)?TERRAIN_SPEED_MPS:FINISHER_SPEED_MPS,duration=Math.max(180,haversine(from,to)/speed*1000),started=performance.now();
             await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration);renderFinisherMarker([from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],vehicleId);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
         }
     }
@@ -870,8 +889,10 @@
             const fleetIndex=activeIds.indexOf(vehicleId);
             const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
             const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing);
+            if(job)job.path=withOffroadStart(job.path,position||baseState.coordinates);
+            if(job)job.path=withOffroadStart(job.path,position||baseState.coordinates);
             if(!job){
-                if(position){const home=shortestPath(origin.node.key,base.node.key);if(home)await animateFinisherAlong(home,vehicleId);finisherPositions.delete(vehicleId);const marker=finisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);finisherMarkers.delete(vehicleId);}}
+                if(position){const home=withOffroadEnd(shortestPath(origin.node.key,base.node.key),baseState.coordinates);if(home)await animateFinisherAlong(home,vehicleId);finisherPositions.delete(vehicleId);const marker=finisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);finisherMarkers.delete(vehicleId);}}
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
@@ -901,7 +922,7 @@
     async function animateModernFinisherAlong(path, vehicleId) {
         const coords=path.coordinates; if(!coords||coords.length<2)return;
         for(let i=1;i<coords.length;i++){
-            const from=coords[i-1],to=coords[i],duration=Math.max(180,haversine(from,to)/MODERN_FINISHER_SPEED_MPS*1000),started=performance.now();
+            const from=coords[i-1],to=coords[i],fromKey=path.keys?.[i-1]??graphNodeKey(from),toKey=path.keys?.[i]??graphNodeKey(to),speed=(fromKey==null||toKey==null)?TERRAIN_SPEED_MPS:MODERN_FINISHER_SPEED_MPS,duration=Math.max(180,haversine(from,to)/speed*1000),started=performance.now();
             await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration);renderModernFinisherMarker([from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],vehicleId);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
         }
     }
@@ -920,7 +941,7 @@
             const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
             const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing);
             if(!job){
-                if(position){const home=shortestPath(origin.node.key,base.node.key);if(home)await animateModernFinisherAlong(home,vehicleId);modernFinisherPositions.delete(vehicleId);const marker=modernFinisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(vehicleId);}}
+                if(position){const home=withOffroadEnd(shortestPath(origin.node.key,base.node.key),baseState.coordinates);if(home)await animateModernFinisherAlong(home,vehicleId);modernFinisherPositions.delete(vehicleId);const marker=modernFinisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(vehicleId);}}
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
