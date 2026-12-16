@@ -611,6 +611,7 @@ function buyScrapTractor(size) {
         cargoCapacityKg:small?150:350,scrapFocus:"all",garageId:electricianBaseState.id,createdAt:Date.now()});
     localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
     renderElectricianBaseFleet();
+    if(window.WorldScrap&&typeof window.WorldScrap.refreshVehicles==="function") window.WorldScrap.refreshVehicles();
     if(window.WorldScrap&&typeof window.WorldScrap.runCollection==="function") window.WorldScrap.runCollection();
 }
 function buyScrapMulticar() {
@@ -1915,7 +1916,7 @@ function clearLocalStorage() {
     }, { once: true });
 </script>
 <script src="./road-loader.js?v=20261216-5"></script>
-<script src="./scrap-system.js?v=20261216-9"></script>
+<script src="./scrap-system.js?v=20261216-10"></script>
 <script src="./electrician-felicia.js?v=20261216-3"></script>
 <script src="./electrician-powerline-truck.js?v=20261216-1"></script>
 </body>
