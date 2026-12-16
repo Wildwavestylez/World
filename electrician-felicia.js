@@ -156,21 +156,53 @@
     candidates.sort((a, b) => a.route.distanceM - b.route.distanceM);
     return candidates;
   }
-  function loadCargoAtBase(base) {
-    const vehicle = getVehicle(base);
+  function loadCargoAtBase(base, requiredParts) {
+    // Re-read both records immediately before transfer; never trust a stale
+    // service-cycle snapshot when another game system may have changed them.
+    const currentBase = readBase();
+    const vehicle = getVehicle(currentBase);
     if (!vehicle) return 0;
     const warehouse = readWarehouse();
     const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
+    const needed = Math.max(0, Math.floor(Number(requiredParts) || 0) - carried);
     const free = CARGO_CAPACITY - carried;
     const available = Math.max(0, Math.floor(Number(warehouse.transformerParts) || 0));
-    const loaded = Math.min(free, available);
-    if (loaded > 0) {
-      vehicle.cargoParts = carried + loaded;
-      warehouse.transformerParts = available - loaded;
+    const loaded = Math.min(free, available, needed);
+    if (loaded <= 0) return carried;
+
+    const previousCargo = carried;
+    const previousStock = available;
+    vehicle.cargoParts = carried + loaded;
+    warehouse.transformerParts = available - loaded;
+
+    // Persist the cargo first. If the warehouse write fails, roll the cargo
+    // back so parts can never disappear between the two localStorage records.
+    localStorage.setItem(BASE_KEY, JSON.stringify(currentBase));
+    try {
       localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(warehouse));
-      localStorage.setItem(BASE_KEY, JSON.stringify(base));
+      const savedBase = readBase();
+      const savedVehicle = getVehicle(savedBase);
+      const savedWarehouse = readWarehouse();
+      if (!savedVehicle || Number(savedVehicle.cargoParts) !== previousCargo + loaded ||
+          Number(savedWarehouse.transformerParts) !== previousStock - loaded) {
+        throw new Error("Přesun součástek se nepodařilo bezpečně ověřit.");
+      }
+      return Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(savedVehicle.cargoParts) || 0)));
+    } catch (error) {
+      const rollbackBase = readBase();
+      const rollbackVehicle = getVehicle(rollbackBase);
+      if (rollbackVehicle) {
+        rollbackVehicle.cargoParts = previousCargo;
+        try { localStorage.setItem(BASE_KEY, JSON.stringify(rollbackBase)); } catch (_) {}
+      }
+      // Restore stock only when the attempted write actually changed it.
+      const currentWarehouse = readWarehouse();
+      if (Number(currentWarehouse.transformerParts) !== previousStock) {
+        currentWarehouse.transformerParts = previousStock;
+        try { localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(currentWarehouse)); } catch (_) {}
+      }
+      throw error;
     }
-    return Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
   }
   function updateWarehouseDisplay() {
     const stock = readWarehouse();
@@ -206,15 +238,21 @@
     busy = true;
     const basePoint = base.coordinates.slice(0, 2).map(Number);
     try {
-      let cargoParts = loadCargoAtBase(base);
-      updateWarehouseDisplay();
+      const currentVehicle = getVehicle(readBase());
+      let cargoParts = Math.max(0, Math.min(CARGO_CAPACITY,
+        Math.floor(Number(currentVehicle && currentVehicle.cargoParts) || 0)));
       const state = window.WorldElectricalNetwork.getState();
       if (!state || !Array.isArray(state.settlements) || !state.settlements.length) {
+        updateWarehouseDisplay();
         show("čeká", "Čekám na načtení trafostanic a elektrické sítě · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
         return;
       }
-      const candidates = candidatesFor(basePoint, state, cargoParts);
+      const warehouseBeforeDispatch = readWarehouse();
+      const availableForDispatch = cargoParts +
+        Math.max(0, Math.floor(Number(warehouseBeforeDispatch.transformerParts) || 0));
+      const candidates = candidatesFor(basePoint, state, Math.min(CARGO_CAPACITY, availableForDispatch));
       if (!candidates.length) {
+        updateWarehouseDisplay();
         if (position) await returnHome(basePoint, position);
         else {
           renderVehicle([basePoint[1], basePoint[0]]);
@@ -228,6 +266,17 @@
 
       const job = candidates[0];
       const target = job.settlement;
+      // Do not move any stock unless this exact repair needs spare parts.
+      // Load only the missing quantity for this job, up to the 5-part capacity.
+      if (job.parts > cargoParts) {
+        cargoParts = loadCargoAtBase(base, job.parts);
+      }
+      updateWarehouseDisplay();
+      if (cargoParts < job.parts) {
+        show("čeká na součástky", "Pro opravu " + target.name + " chybí " +
+          (job.parts - cargoParts) + " ks. Součástky zůstávají ve skladu.");
+        return;
+      }
       const balance = typeof window.getWorldWalletBalance === "function" ? Number(window.getWorldWalletBalance()) : 0;
       if (balance < job.cost || typeof window.spendWorldWallet !== "function") {
         show("čeká na finance", target.name + " · " + job.label + " oprava stojí " + job.cost.toLocaleString("cs-CZ") + " Kč. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
