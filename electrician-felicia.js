@@ -104,10 +104,10 @@
     return true;
   }
   function routeBetween(fromLatLon, toLatLon) {
-    return window.WorldRoads.getRoute(
-      [fromLatLon[1], fromLatLon[0]],
-      [toLatLon[1], toLatLon[0]]
-    );
+    // WorldRoads.getRoute accepts [lat, lon] locations and converts them
+    // internally to the road graph's [lon, lat] coordinate order.
+    // Swapping here as well would reverse both endpoints and break dispatch.
+    return window.WorldRoads.getRoute(fromLatLon, toLatLon);
   }
   function candidatesFor(basePoint, electricalState, cargoParts) {
     const candidates = [];
