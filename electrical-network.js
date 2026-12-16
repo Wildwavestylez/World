@@ -3,7 +3,7 @@
   "use strict";
   const DB = "world-electrical-network", STORE = "connections", META = "meta";
   const edges = new Map(), lines = new Map(), faults = new Map();
-  let dbPromise = null, mapRef = null, queue = Promise.resolve(), currentNodes = new Map(), currentTransformerStates = new Map(), sourceId = null;
+  let dbPromise = null, mapRef = null, queue = Promise.resolve(), currentNodes = new Map(), currentTransformerStates = new Map(), sourceId = null, edgesLoaded = false;
 
   function db() {
     if (dbPromise) return dbPromise;
@@ -218,7 +218,7 @@
     if (!mapRef) return;
     if (!mapRef.getPane("worldElectricalNetworkPane")) {
       const pane = mapRef.createPane("worldElectricalNetworkPane");
-      pane.style.zIndex = "650";
+      pane.style.zIndex = "450";
     }
   }
   function lineStyle(edge) {
@@ -226,8 +226,8 @@
     return {
       pane: "worldElectricalNetworkPane",
       color: status === "red" ? "#c43b35" : status === "orange" ? "#d97706" : "#238348",
-      weight: 4, opacity: 1, lineCap: "round", lineJoin: "round",
-      dashArray: status === "red" ? "8 6" : status === "orange" ? "7 5" : "8 7"
+      weight: 5, opacity: 1, lineCap: "round", lineJoin: "round",
+      dashArray: status === "red" ? "10 7" : status === "orange" ? "9 6" : "10 8"
     };
   }
   function popupHtml(edge) {
@@ -342,7 +342,10 @@
   async function syncNow(items, map) {
     if (map) mapRef = map;
     if (!mapRef || !Array.isArray(items) || !items.length) return;
-    if (!edges.size) (await all()).forEach(x => { if (x && x.id && x.fromId && x.toId) edges.set(x.id, x); });
+    if (!edgesLoaded) {
+      (await all()).forEach(x => { if (x && x.id && x.fromId && x.toId) edges.set(x.id, x); });
+      edgesLoaded = true;
+    }
     const sorted = items.slice().sort((a, b) =>
       (Number(a.discoveredAt) || 0) - (Number(b.discoveredAt) || 0) || a.id.localeCompare(b.id));
     const meta = await getMeta("power-source");
@@ -352,35 +355,63 @@
       await putMeta({ id: "power-source", settlementId: sourceId, createdAt: Date.now() });
     }
 
-    const seen = new Set();
-    const visibleIds = new Set(sorted.map(item => item.id));
-    for (const item of sorted) {
-      // A link to a settlement outside the current territory must not make
-      // this settlement look connected inside the currently visible network.
-      const connectedHere = Array.from(edges.values()).some(edge =>
-        (edge.fromId === item.id && visibleIds.has(edge.toId)) ||
-        (edge.toId === item.id && visibleIds.has(edge.fromId))
-      );
-      if (connectedHere) { seen.add(item.id); continue; }
-      const candidates = sorted.filter(candidate => candidate.id !== item.id && seen.has(candidate.id));
-      if (candidates.length) {
-        candidates.sort((x, y) =>
-          km(item, { lat: x.transformerCoordinates[0], lon: x.transformerCoordinates[1] }) -
-          km(item, { lat: y.transformerCoordinates[0], lon: y.transformerCoordinates[1] })
-        );
-        const edge = makeEdge(candidates[0], item);
-        edges.set(edge.id, edge);
-        try {
-          await put(edge);
-        } catch (error) {
-          edges.delete(edge.id);
-          throw error;
-        }
+    // Keep only nodes with usable transformer coordinates. Build a connected
+    // visible network from the existing saved links, then bridge every
+    // disconnected component to the source component using its nearest node.
+    const visibleNodes = sorted.filter(item =>
+      Array.isArray(item.transformerCoordinates) &&
+      Number.isFinite(Number(item.transformerCoordinates[0])) &&
+      Number.isFinite(Number(item.transformerCoordinates[1]))
+    );
+    const byId = new Map(visibleNodes.map(item => [item.id, item]));
+    const visibleIds = new Set(byId.keys());
+    const parent = new Map(visibleNodes.map(item => [item.id, item.id]));
+    function findRoot(id) {
+      let root = id;
+      while (parent.get(root) !== root) root = parent.get(root);
+      let current = id;
+      while (parent.get(current) !== current) {
+        const next = parent.get(current);
+        parent.set(current, root);
+        current = next;
       }
-      seen.add(item.id);
+      return root;
     }
-
-    const byId = new Map(sorted.map(x => [x.id, x]));
+    function join(a, b) {
+      const ra = findRoot(a), rb = findRoot(b);
+      if (ra === rb) return false;
+      parent.set(rb, ra);
+      return true;
+    }
+    for (const edge of edges.values()) {
+      if (visibleIds.has(edge.fromId) && visibleIds.has(edge.toId)) join(edge.fromId, edge.toId);
+    }
+    for (const item of visibleNodes) {
+      if (findRoot(item.id) === findRoot(sourceId)) continue;
+      const candidates = visibleNodes.filter(candidate =>
+        candidate.id !== item.id && findRoot(candidate.id) === findRoot(sourceId)
+      );
+      if (!candidates.length) continue;
+      candidates.sort((a, b) =>
+        km(
+          { lat: item.transformerCoordinates[0], lon: item.transformerCoordinates[1] },
+          { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] }
+        ) -
+        km(
+          { lat: item.transformerCoordinates[0], lon: item.transformerCoordinates[1] },
+          { lat: b.transformerCoordinates[0], lon: b.transformerCoordinates[1] }
+        )
+      );
+      const edge = makeEdge(candidates[0], item);
+      edges.set(edge.id, edge);
+      try {
+        await put(edge);
+        join(candidates[0].id, item.id);
+      } catch (error) {
+        edges.delete(edge.id);
+        throw error;
+      }
+    }
     currentNodes = byId;
     for (const edge of edges.values()) {
       const a = byId.get(edge.fromId), b = byId.get(edge.toId);
