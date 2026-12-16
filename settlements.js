@@ -180,6 +180,64 @@
         return record ? record.loadPercent + " % · odhad podle počtu obyvatel" : "Čeká na výpočet";
     }
 
+    const ROAD_SETTLEMENT_RADIUS_M = 1000;
+
+    function roadDistanceM(a, b) {
+        const rad = value => value * Math.PI / 180;
+        const dLat = rad(b[1] - a[1]);
+        const dLon = rad(b[0] - a[0]);
+        const lat1 = rad(a[1]), lat2 = rad(b[1]);
+        const h = Math.sin(dLat / 2) ** 2 +
+            Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+        return 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(h)));
+    }
+
+    function roadConditionLabel(item) {
+        const roads = window.WorldRoads;
+        if (!roads || typeof roads.getSegments !== "function") return "Herní stav se připravuje";
+        const segments = roads.getSegments();
+        if (!Array.isArray(segments) || !segments.length) return "Silniční úseky se načítají";
+        const settlements = Array.from(knownSettlements.values()).filter(isInhabitedSettlement);
+        if (!settlements.some(entry => entry.id === item.id)) settlements.push(item);
+        const counts = { red: 0, orange: 0, green: 0 };
+
+        for (const segment of segments) {
+            const coords = segment.coordinates;
+            if (!Array.isArray(coords) || coords.length < 2) continue;
+            const mid = coords[Math.floor(coords.length / 2)];
+            if (!Array.isArray(mid) || mid.length < 2) continue;
+
+            let nearest = null;
+            let nearestDistance = Infinity;
+            for (const settlement of settlements) {
+                const distance = roadDistanceM(mid, [Number(settlement.lon), Number(settlement.lat)]);
+                if (distance < nearestDistance ||
+                    (Math.abs(distance - nearestDistance) < 0.01 && nearest && settlement.id < nearest.id)) {
+                    nearestDistance = distance;
+                    nearest = settlement;
+                }
+            }
+
+            // Each road segment belongs to exactly one nearest settlement.
+            // This prevents adjacent villages' 1 km areas from double-counting roads.
+            if (!nearest || nearest.id !== item.id || nearestDistance > ROAD_SETTLEMENT_RADIUS_M) continue;
+            const condition = ["red", "orange", "green"].includes(segment.condition) ? segment.condition : "red";
+            counts[condition]++;
+        }
+
+        const total = counts.red + counts.orange + counts.green;
+        if (!total) return "Silniční úseky v okolí zatím nejsou načtené";
+        const pct = value => Math.round(value / total * 100);
+        const dominant = ["red", "orange", "green"].sort((a, b) => counts[b] - counts[a])[0];
+        const labels = {
+            red: "🔴 Neudržované",
+            orange: "🟠 Základní údržba",
+            green: "🟢 Kompletně opravené"
+        };
+        return labels[dominant] + " · 🔴 " + pct(counts.red) + " % · 🟠 " +
+            pct(counts.orange) + " % · 🟢 " + pct(counts.green) + " %";
+    }
+
     function popupHtml(item) {
         const population = item.population ? Number(item.population).toLocaleString("cs-CZ") : "Nezjištěno";
         const inhabited = isInhabitedSettlement(item);
@@ -190,7 +248,7 @@
             '<div style="color:#66717d;font-size:12px;margin-bottom:10px">' + escapeHtml(settlementType(item.tags)) + '</div>' +
             '<div style="font-size:13px;line-height:1.65">' +
             "<b>Obyvatelé:</b> " + (inhabited ? population : "Není samostatně evidováno") + "<br>" +
-            "<b>Silnice:</b> Herní stav se připravuje<br>" + power + "<br>" +
+            "<b>Silnice:</b> " + roadConditionLabel(item) + "<br>" + power + "<br>"
             "<b>Mobilní signál:</b> Herní stav se připravuje<br>" + economy +
             '</div><div style="margin-top:9px;padding-top:7px;border-top:1px solid #ddd;color:#78838e;font-size:10px">WORLD SETTLEMENTS · OSM ID ' +
             escapeHtml(item.id) + '</div></div>';
