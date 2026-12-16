@@ -410,7 +410,7 @@ function renderElectricianBaseFleet() {
     const status=document.getElementById("electricianBaseFleetStatus");
     const button=document.getElementById("buyScrapMulticarButton");
     if(status) status.textContent=vehicle
-        ? "Ve vozovém parku: "+vehicle.name+" · "+(vehicle.status==="deployed"?"v terénu":"zaparkovaná v základně")+". Sběr šrotu bude aktivován v další etapě."
+        ? "Elektrikářská Sběrná Multikára ♻️ · "+(vehicle.status==="deployed"?"právě sváží šrot":"zaparkovaná u elektrikářské základny")+". Je oddělená od Multikáry pro údržbu silnic."
         : "Zatím nemáš sběrné vozidlo.";
     if(button) {
         button.disabled=!!vehicle;
