@@ -30,32 +30,54 @@ function vehicleCapacity(v){const saved=Number(v.cargoCapacityKg);if(Number.isFi
 function vehicleEmoji(v){return v.type==="scrap-large-tractor"?"🚜":v.type==="scrap-small-tractor"?"🚜":"🚚";}
 function status(text){const n=document.getElementById("scrapCollectionStatus");if(n)n.textContent=text;}
 function renderVehicle(point,vehicle){const id=vehicle&&vehicle.id||"scrap-multicar";const ico=L.divIcon({className:"scrap-collection-vehicle",html:'<div style="position:relative;font-size:29px;line-height:32px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">'+vehicleEmoji(vehicle)+'<span style="position:absolute;right:-7px;top:-7px;font-size:13px;background:#fff;border-radius:50%;line-height:16px;width:16px;height:16px;text-align:center;text-shadow:none">♻️</span></div>',iconSize:[42,40],iconAnchor:[21,20]});let marker=vehicleMarkers.get(id);if(!marker){marker=L.marker([point[1],point[0]],{icon:ico,interactive:false,zIndexOffset:1100}).addTo(mapRef);vehicleMarkers.set(id,marker);}else marker.setLatLng([point[1],point[0]]);}
-async function animate(route,vehicle){const coords=route&&route.coordinates;if(!coords||coords.length<2)return;for(let i=1;i<coords.length;i++){const a=coords[i-1],b=coords[i],fromKey=route.keys?.[i-1],toKey=route.keys?.[i];let speed=window.WorldRoads.getVehicleSpeed("multicar",fromKey,toKey);if(!Number.isFinite(speed)||speed<=0)speed=12/3.6;const duration=Math.max(180,dist(a,b)/speed*1000),start=performance.now();await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-start)/duration);renderVehicle([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],vehicle);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});}}
+function tripKey(vehicle){return "worldScrapTrip:"+vehicle.id;}
+function readTrip(vehicle){try{return JSON.parse(localStorage.getItem(tripKey(vehicle))||"null");}catch(_){return null;}}
+function saveTrip(vehicle,trip){localStorage.setItem(tripKey(vehicle),JSON.stringify(trip));}
+function clearTrip(vehicle){localStorage.removeItem(tripKey(vehicle));}
+async function animate(route,vehicle,trip){const coords=route&&route.coordinates;if(!coords||coords.length<2)return;let lastSave=0;for(let i=1;i<coords.length;i++){const a=coords[i-1],b=coords[i],fromKey=route.keys?.[i-1],toKey=route.keys?.[i];let speed=window.WorldRoads.getVehicleSpeed("multicar",fromKey,toKey);if(!Number.isFinite(speed)||speed<=0)speed=12/3.6;const duration=Math.max(180,dist(a,b)/speed*1000),start=performance.now();await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-start)/duration),point=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];renderVehicle(point,vehicle);trip.position=point;if(now-lastSave>=1000){saveTrip(vehicle,trip);lastSave=now;}if(t<1)requestAnimationFrame(frame);else{trip.position=[b[0],b[1]];saveTrip(vehicle,trip);resolve();}}requestAnimationFrame(frame);});}}
 function warehouseDeposit(load){let w;try{w=JSON.parse(localStorage.getItem(WAREHOUSE_KEY)||"null")||{};}catch(_){w={};}w=Object.assign({version:1,ironScrapKg:0,electricalScrapKg:0,transformerParts:0,powerLineParts:0},w);w.ironScrapKg=Number(w.ironScrapKg)||0;w.electricalScrapKg=Number(w.electricalScrapKg)||0;w.ironScrapKg+=load.iron;w.electricalScrapKg+=load.electrical;localStorage.setItem(WAREHOUSE_KEY,JSON.stringify(w));}
 function nearestPile(from,excluded,focus){let best=null;for(const x of records.values()){if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id))continue;if(focus==="iron"&&x.type!=="iron")continue;if(focus==="electrical"&&x.type!=="electrical")continue;const route=window.WorldRoads.getRoute([from[1],from[0]],[x.coordinates[1],x.coordinates[0]]);if(route&&(!best||route.distanceM<best.route.distanceM))best={pile:x,route};}return best;}
 async function collectWithVehicle(vehicle,base){
-let load={iron:0,electrical:0},total=0,capacity=vehicleCapacity(vehicle),position=[base.coordinates[1],base.coordinates[0]],excluded=new Set();
+const capacity=vehicleCapacity(vehicle);let trip=readTrip(vehicle);
 vehicle.status="deployed";localStorage.setItem("worldElectricianBaseState",JSON.stringify(base));
 try{
-status(vehicle.name+" vyráží ze základny…");
+if(trip){
+trip.load=trip.load||{iron:0,electrical:0};trip.position=Array.isArray(trip.position)?trip.position:[base.coordinates[1],base.coordinates[0]];
+const home=window.WorldRoads.getRoute([trip.position[1],trip.position[0]],base.coordinates);
+if(!home){status(vehicle.name+": náklad je bezpečně uložen ve vozidle; cesta zpět zatím není dostupná.");return;}
+status(vehicle.name+" pokračuje s uloženým nákladem zpět na základnu…");
+await animate(home,vehicle,trip);warehouseDeposit(trip.load);const delivered={...trip.load};clearTrip(vehicle);
+status(vehicle.name+" doručil uložený náklad: "+delivered.iron.toFixed(1)+" kg železného a "+delivered.electrical.toFixed(1)+" kg elektrošrotu.");trip=null;
+}
+let load={iron:0,electrical:0},total=0,position=[base.coordinates[1],base.coordinates[0]],excluded=new Set();
 while(total<capacity){
 const job=nearestPile(position,excluded,vehicle.scrapFocus||"all");if(!job)break;
 excluded.add(job.pile.id);
+trip={version:1,load:{...load},total,position:[...position],startedAt:Date.now()};
+saveTrip(vehicle,trip);
 status(vehicle.name+" jede pro "+(job.pile.type==="electrical"?"elektrošrot":"železný šrot")+" · "+total.toFixed(1)+"/"+capacity+" kg");
-await animate(job.route,vehicle);position=job.route.coordinates[job.route.coordinates.length-1];
+await animate(job.route,vehicle,trip);position=job.route.coordinates[job.route.coordinates.length-1];
 const current=records.get(job.pile.id);if(!current||current.status!=="available")continue;
 const amount=Math.min(current.kilograms,capacity-total);
 current.kilograms=Math.max(0,Number((current.kilograms-amount).toFixed(2)));
 if(current.type==="electrical")load.electrical+=amount;else load.iron+=amount;
 total+=amount;if(current.kilograms<=0)current.status="collected";current.updatedAt=Date.now();await save([current]);updatePileMarker(current);
+trip.load={...load};trip.total=total;trip.position=[...position];saveTrip(vehicle,trip);
 }
 if(total>0){
+trip=trip||{version:1,load:{...load},total,position:[...position],startedAt:Date.now()};
+trip.load={...load};trip.total=total;trip.position=[...position];saveTrip(vehicle,trip);
 const home=window.WorldRoads.getRoute([position[1],position[0]],base.coordinates);
-if(!home){status(vehicle.name+": náklad čeká, cesta zpět do základny není dostupná.");return;}
-status(vehicle.name+" veze "+total.toFixed(1)+" kg šrotu a vrací se…");await animate(home,vehicle);warehouseDeposit(load);
+if(!home){status(vehicle.name+": náklad je bezpečně uložen ve vozidle; cesta zpět zatím není dostupná.");return;}
+status(vehicle.name+" veze "+total.toFixed(1)+" kg šrotu a vrací se…");await animate(home,vehicle,trip);warehouseDeposit(load);clearTrip(vehicle);
 status(vehicle.name+" dokončil svoz: "+load.iron.toFixed(1)+" kg železného a "+load.electrical.toFixed(1)+" kg elektrošrotu.");
 }else status(vehicle.name+" je připraven. V dosahu zatím není šrot odpovídající zaměření.");
-}finally{vehicle.status="parked";localStorage.setItem("worldElectricianBaseState",JSON.stringify(base));renderVehicle([base.coordinates[1],base.coordinates[0]],vehicle);}
+}finally{
+const pending=readTrip(vehicle);
+vehicle.status=pending?"deployed":"parked";
+localStorage.setItem("worldElectricianBaseState",JSON.stringify(base));
+renderVehicle(pending&&Array.isArray(pending.position)?pending.position:[base.coordinates[1],base.coordinates[0]],vehicle);
+}
 }
 async function collectionCycle(){
 if(collectionBusy||!mapRef||!window.WorldRoads||!hasVehicle())return;
