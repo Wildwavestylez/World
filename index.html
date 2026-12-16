@@ -130,6 +130,12 @@
                 <button id="buyScrapMulticarButton" type="button" onclick="buyScrapMulticar()" style="width:100%;padding:12px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Multikáru – 1 000 Kč</button>
             </section>
             <section style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+                <div style="font-weight:700">🚗 Škoda Felicia – servis trafostanic</div>
+                <div id="electricianFeliciaStatus" style="font-size:13px;color:#365b36;margin-top:6px">Felicia čeká na základně.</div>
+                <div id="electricianFeliciaTask" style="font-size:12px;color:#66717d;margin-top:4px">Vyjíždí automaticky k porouchaným transformátorům a používá součástky ze skladu.</div>
+                <div style="font-size:11px;color:#7a8490;margin-top:7px">Součástí elektrikářské základny. Opravuje pouze trafostanice, nikoliv elektrické vedení.</div>
+            </section>
+            <section style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
                 <div style="font-weight:700;margin-bottom:7px">📦 Sklad a zásoby</div>
                 <div style="font-size:13px;color:#536273;margin-bottom:9px">Sklad nemá kapacitní limit. Šrot se spotřebovává při zahájení výroby a hotové součástky se ukládají do zásob.</div>
                 <div id="electricianWarehouseStock" style="font-size:14px;line-height:1.8">Načítám sklad…</div>
@@ -229,6 +235,17 @@ let baseMarker = null;
 let basePlacementMode = false;
 let electricianBaseState = null;
 try { electricianBaseState = JSON.parse(localStorage.getItem("worldElectricianBaseState") || "null"); } catch (_) {}
+if (electricianBaseState && Array.isArray(electricianBaseState.coordinates)) {
+    if (!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles = [];
+    if (!electricianBaseState.vehicles.some(vehicle => vehicle && vehicle.type === "transformer-felicia")) {
+        electricianBaseState.vehicles.push({
+            id: "electrician-felicia-1", type: "transformer-felicia",
+            name: "Škoda Felicia – servis trafostanic", status: "parked",
+            garageId: electricianBaseState.id, createdAt: Date.now()
+        });
+        localStorage.setItem("worldElectricianBaseState", JSON.stringify(electricianBaseState));
+    }
+}
 let electricianBasePlacementMode = false;
 let electricianBaseMarker = null;
 function renderElectricianBase() {
@@ -473,7 +490,7 @@ function confirmElectricianBasePlacement(point) {
         return;
     }
     if(!window.spendWorldWallet(1000)) throw new Error("V pokladně už nemáš dostatek peněz.");
-    electricianBaseState={id:"electrician-base-1",coordinates:point,cost:1000,createdAt:Date.now(),version:2};
+    electricianBaseState={id:"electrician-base-1",coordinates:point,cost:1000,createdAt:Date.now(),version:2,vehicles:[{id:"electrician-felicia-1",type:"transformer-felicia",name:"Škoda Felicia – servis trafostanic",status:"parked",garageId:"electrician-base-1",createdAt:Date.now()}]};
     localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
     electricianBasePlacementMode=false;
     renderElectricianBase();
