@@ -232,24 +232,24 @@
     }
     line.bindPopup(popupHtml(edge));
     const status = statusOf(edge);
-    const shouldShowFault = status === "red";
+    const shouldShowFault = status === "red" || status === "orange";
     let marker = faults.get(edge.id);
     if (shouldShowFault) {
       const point = edge.fault || { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2 };
       if (!marker) {
         const icon = L.divIcon({
           className: "world-power-fault",
-          html: '<div style="width:27px;height:27px;border:2px solid white;border-radius:50%;background:#b83232;display:flex;align-items:center;justify-content:center">⚠️</div>',
+          html: '<div style="width:27px;height:27px;border:2px solid white;border-radius:50%;background:" + (status === "red" ? "#b83232" : "#d97706") + ";display:flex;align-items:center;justify-content:center">⚠️</div>',
           iconSize: [31, 31], iconAnchor: [15, 15]
         });
-        marker = L.marker([point.lat, point.lon], { icon, title: "Porucha elektrického vedení", zIndexOffset: 700 });
+        marker = L.marker([point.lat, point.lon], { icon, title: edge.lineFaultLabel || "Porucha elektrického vedení", zIndexOffset: 700 });
         marker.addTo(mapRef);
         faults.set(edge.id, marker);
       } else {
         marker.setLatLng([point.lat, point.lon]);
       }
       marker.bindPopup("<b>⚠️ Porucha elektrického vedení</b><br>" +
-        safe(edge.fromName) + " – " + safe(edge.toName) + "<br>Čeká na opravu<br><small>Herně generovaná porucha.</small>");
+        safe(edge.fromName) + " – " + safe(edge.toName) + "<br><b>" + safe(edge.lineFaultLabel || "Porucha vedení") + "</b><br>Čeká na opravu · " + Number(edge.lineRepairSeconds || 0) + " s · " + Number(edge.lineSpareParts || 0) + " součástek<br><small>Herně generovaná porucha.</small>");
     } else if (marker) {
       mapRef.removeLayer(marker);
       faults.delete(edge.id);
