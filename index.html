@@ -137,6 +137,12 @@
                 <div style="font-size:11px;color:#7a8490;margin-top:7px">Malá oprava: 10 s / 300 Kč · střední: 1 min / 600 Kč · velká: 3 min / 1 000 Kč. Spotřeba součástek: malá 0 ks · střední 1 ks · velká 3 ks. Opravuje pouze trafostanice, nikoliv elektrické vedení.</div>
             </section>
             <section style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+                <div style="font-weight:700">🚛 Servisní auto – opravy elektrického vedení</div>
+                <div id="electricianPowerLineTruckStatus" style="font-size:13px;color:#536273;margin-top:6px">Servisní auto zatím není zakoupené.</div>
+                <div id="electricianPowerLineTruckTask" style="font-size:12px;color:#66717d;margin-top:4px">Po zakoupení bude automaticky vyjíždět k poruchám vedení. Kapacita 10 součástek pro elektrické vedení.</div>
+                <div style="font-size:11px;color:#7a8490;margin-top:7px;line-height:1.5">Izolátor: 30 s / 1 ks · poškozený vodič: 2 min / 2 ks · přetržené vedení: 5 min / 3 ks · poškozený sloup: 10 min / 5 ks · strom ve vedení: 3 min / 1 ks. Cena nákupu vozidla bude doplněna samostatně.</div>
+            </section>
+            <section style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
                 <div style="font-weight:700;margin-bottom:7px">📦 Sklad a zásoby</div>
                 <div style="font-size:13px;color:#536273;margin-bottom:9px">Sklad nemá kapacitní limit. Šrot se spotřebovává při zahájení výroby a hotové součástky se ukládají do zásob.</div>
                 <div id="electricianWarehouseStock" style="font-size:14px;line-height:1.8">Načítám sklad…</div>
@@ -450,6 +456,15 @@ function renderElectricianBaseFleet() {
         feliciaButton.textContent=felicia?"Felicia je již zakoupená":"Koupit Felicii – 5 000 Kč";
         feliciaButton.style.opacity=felicia?".65":"1";
     }
+    const powerLineTruck=electricianBaseState.vehicles.find(v=>v.type==="powerline-truck"&&v.purchased===true);
+    const powerLineStatus=document.getElementById("electricianPowerLineTruckStatus");
+    const powerLineTask=document.getElementById("electricianPowerLineTruckTask");
+    if(powerLineStatus) powerLineStatus.textContent=powerLineTruck
+        ? "🚛 Servisní auto elektrického vedení je ve vozovém parku elektrikářské základny."
+        : "Servisní auto elektrického vedení zatím není zakoupené.";
+    if(powerLineTask) powerLineTask.textContent=powerLineTruck
+        ? "Automaticky vyjíždí k poruchám vedení. Vezme až 10 součástek pro elektrické vedení a doplňuje je ze skladu."
+        : "Po zakoupení bude automaticky opravovat poruchy vedení. Kapacita nákladu je 10 součástek.";
     localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
 }
 function buyElectricianFelicia() {
@@ -1773,5 +1788,6 @@ function clearLocalStorage() {
 <script src="./road-loader.js?v=20261216-4"></script>
 <script src="./scrap-system.js?v=20261216-4"></script>
 <script src="./electrician-felicia.js?v=20261216-3"></script>
+<script src="./electrician-powerline-truck.js?v=20261216-1"></script>
 </body>
 </html>
