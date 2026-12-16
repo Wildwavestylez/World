@@ -140,7 +140,7 @@
         const state = network && typeof network.getState === "function" ? network.getState() : null;
         const settlement = state?.settlements?.find(entry => entry.id === item.id);
         if (!settlement) return "Síť se připravuje";
-        if (settlement.status === "green") return "🟢 Plný přívod · 100 %";
+        if (settlement.status === "green") return "🟢 Propojeno · plný přívod 100 %";
         if (settlement.status === "orange") return "🟠 Omezený přívod · " + settlement.supply + " %";
         return "🔴 Bez proudu · 0 %";
     }
@@ -260,7 +260,7 @@
             icon: markerIcon(item.tags.place),
             keyboard: true,
             title: item.name
-        }).bindPopup(popupHtml(item), { maxWidth: 300 });
+        }).bindPopup(() => popupHtml(item), { maxWidth: 300 });
         marker.addTo(currentMap);
         markers.set(item.id, marker);
         showTransformer(item);
