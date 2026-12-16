@@ -1060,7 +1060,6 @@
         getVehicleSpeed(vehicleType, fromKey, toKey) {
             return roadSpeedMps(vehicleType, fromKey, toKey);
         }
-        }
     };
 
     async function init() {
