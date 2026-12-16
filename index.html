@@ -163,10 +163,22 @@
             <div id="electricianBaseDialogHeader" style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h2 id="electricianBaseDialogTitle" style="margin:0">⚡ Elektrikářská základna</h2><button type="button" onclick="closeElectricianBaseDialog()" style="padding:8px 12px;border:0;border-radius:8px">✕</button></div>
             <p id="electricianBaseFleetStatus" style="font-size:14px;color:#46515c">Zatím nemáš sběrné vozidlo.</p>
             <div id="scrapCollectionStatus" aria-live="polite" style="margin:-4px 0 12px;padding:9px 10px;border-radius:8px;background:#eef3f6;color:#46515c;font-size:12px;line-height:1.45">Svoz šrotu čeká na sběrnou Multikáru a načtené silnice.</div>
-            <section id="scrapMulticarOffer" style="padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
-                <div style="font-weight:700">🚚 Sběrná Multikára</div>
-                <div style="font-size:13px;color:#536273;margin:6px 0">Vozidlo určené pro budoucí svoz železného šrotu. Zatím bude zaparkované v areálu základny.</div>
-                <button id="buyScrapMulticarButton" type="button" onclick="buyScrapMulticar()" style="width:100%;padding:12px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Multikáru – 1 000 Kč</button>
+            <section id="scrapMulticarOffer" style="padding:9px 11px;border:1px solid #d8dee5;border-radius:9px;background:#f8fafc">
+                <div style="font-weight:700;font-size:14px">🚚 Sběrná Multikára · základní úroveň</div>
+                <div id="scrapMulticarOwnedStatus" style="font-size:12px;color:#536273;margin:4px 0">Základní vozidlo pro automatický svoz šrotu.</div>
+                <button id="buyScrapMulticarButton" type="button" onclick="buyScrapMulticar()" style="width:100%;padding:9px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Multikáru – 1 000 Kč</button>
+            </section>
+            <div style="margin-top:11px;font-weight:700;font-size:14px">🚜 Vyšší úrovně svozové techniky</div>
+            <div id="scrapTractorFleet" style="font-size:12px;color:#536273;margin-top:6px">Zatím nemáš žádný traktor s valníkem.</div>
+            <section style="margin-top:8px;padding:10px;border:1px solid #d8dee5;border-radius:9px;background:#f8fafc">
+                <div style="font-weight:700;font-size:14px">🚜 Malý traktor s valníkem</div>
+                <div style="font-size:12px;color:#536273;margin:4px 0 8px">Kapacita 150 kg · opakovatelný nákup · vlastní nastavení druhu šrotu.</div>
+                <button id="buySmallScrapTractorButton" type="button" onclick="buyScrapTractor('small')" style="width:100%;padding:10px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit malý traktor – 30 000 Kč</button>
+            </section>
+            <section style="margin-top:8px;padding:10px;border:1px solid #d8dee5;border-radius:9px;background:#f8fafc">
+                <div style="font-weight:700;font-size:14px">🚜 Velký traktor s valníkem</div>
+                <div style="font-size:12px;color:#536273;margin:4px 0 8px">Kapacita 350 kg · opakovatelný nákup · vlastní nastavení druhu šrotu.</div>
+                <button id="buyLargeScrapTractorButton" type="button" onclick="buyScrapTractor('large')" style="width:100%;padding:10px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit velký traktor – 80 000 Kč</button>
             </section>
             <section id="electricianFeliciaOffer" style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
                 <div style="font-weight:700">🚗 Škoda Felicia – servis trafostanic</div>
@@ -471,8 +483,13 @@ function renderElectricianBaseFleet() {
     if(!electricianBaseState) return;
     if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
     const vehicle=electricianBaseState.vehicles.find(v=>v.type==="scrap-multicar");
-    const multicarOffer=document.getElementById("scrapMulticarOffer");
-    if(multicarOffer) multicarOffer.style.display=vehicle?"none":"";
+    const multicarStatus=document.getElementById("scrapMulticarOwnedStatus");
+    if(multicarStatus) multicarStatus.textContent=vehicle
+        ? "Ve vozovém parku · základní svozová kapacita 55 kg."
+        : "Základní vozidlo pro automatický svoz šrotu.";
+    const multicarButton=document.getElementById("buyScrapMulticarButton");
+    if(multicarButton) { multicarButton.disabled=!!vehicle; multicarButton.textContent=vehicle?"Multikára je již zakoupená":"Koupit Multikáru – 1 000 Kč"; multicarButton.style.opacity=vehicle?".55":"1"; }
+    renderScrapTractorFleet();
     const status=document.getElementById("electricianBaseFleetStatus");
     const button=document.getElementById("buyScrapMulticarButton");
     if(status) status.textContent=vehicle
@@ -558,6 +575,50 @@ function buyElectricianFelicia() {
     if(window.WorldElectricianFelicia&&typeof window.WorldElectricianFelicia.run==="function")
         window.WorldElectricianFelicia.run();
 }
+function renderScrapTractorFleet() {
+    const target=document.getElementById("scrapTractorFleet");
+    if(!target||!electricianBaseState) return;
+    const vehicles=electricianBaseState.vehicles.filter(v=>v&&v.purchased===true&&(v.type==="scrap-small-tractor"||v.type==="scrap-large-tractor"));
+    if(!vehicles.length) { target.textContent="Zatím nemáš žádný traktor s valníkem."; return; }
+    target.innerHTML=vehicles.map((v,index)=>{
+        const small=v.type==="scrap-small-tractor", name=small?"Malý traktor s valníkem":"Velký traktor s valníkem";
+        const focus=v.scrapFocus||"all", id=String(v.id).replace(/[^a-zA-Z0-9_-]/g,"");
+        return '<div style="padding:8px 9px;margin:5px 0;border:1px solid #e0e5ea;border-radius:8px;background:#fff">'
+          +'<div style="font-weight:700;color:#273444">🚜 '+name+' #'+(index+1)+'</div>'
+          +'<div style="font-size:11px;color:#697586;margin:2px 0 5px">Kapacita '+(small?150:350)+' kg · '+(v.status==="deployed"?"v terénu":"připraveno")+'</div>'
+          +'<label style="display:block;font-size:11px;color:#536273">Zaměření svozu</label>'
+          +'<select aria-label="Zaměření svozu '+name+'" onchange="setScrapVehicleFocus(\''+id+'\',this.value)" style="width:100%;padding:7px;border:1px solid #cbd5df;border-radius:7px;background:#fff">'
+          +'<option value="all"'+(focus==="all"?" selected":"")+'>Všechen šrot</option>'
+          +'<option value="iron"'+(focus==="iron"?" selected":"")+'>Pouze železný šrot</option>'
+          +'<option value="electrical"'+(focus==="electrical"?" selected":"")+'>Pouze elektrošrot</option></select></div>';
+    }).join("");
+}
+function setScrapVehicleFocus(vehicleId,focus) {
+    if(!electricianBaseState||!Array.isArray(electricianBaseState.vehicles)) return;
+    if(!["all","iron","electrical"].includes(focus)) return;
+    const vehicle=electricianBaseState.vehicles.find(v=>v&&v.id===vehicleId);
+    if(!vehicle) return;
+    vehicle.scrapFocus=focus;
+    localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
+    if(window.WorldScrap&&typeof window.WorldScrap.setVehicleFocus==="function") window.WorldScrap.setVehicleFocus(vehicleId,focus);
+}
+function buyScrapTractor(size) {
+    if(!electricianBaseState) return;
+    if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
+    const small=size==="small", type=small?"scrap-small-tractor":"scrap-large-tractor";
+    const price=small?30000:80000, name=small?"Malý traktor s valníkem":"Velký traktor s valníkem";
+    if(!small&&size!=="large") return;
+    if(typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(price)) {
+        alert("Na koupi "+name.toLowerCase()+" potřebuješ "+price.toLocaleString("cs-CZ")+" Kč."); return;
+    }
+    const count=electricianBaseState.vehicles.filter(v=>v&&v.type===type).length+1;
+    const id="electrician-"+(small?"small":"large")+"-scrap-tractor-"+Date.now()+"-"+count;
+    electricianBaseState.vehicles.push({id,type,name,status:"parked",purchased:true,purchasePrice:price,
+        cargoCapacityKg:small?150:350,scrapFocus:"all",garageId:electricianBaseState.id,createdAt:Date.now()});
+    localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
+    renderElectricianBaseFleet();
+    if(window.WorldScrap&&typeof window.WorldScrap.runCollection==="function") window.WorldScrap.runCollection();
+}
 function buyScrapMulticar() {
     if(!electricianBaseState) return;
     if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
@@ -567,10 +628,12 @@ function buyScrapMulticar() {
     }
     electricianBaseState.vehicles.push({
         id:"electrician-scrap-multicar-1",type:"scrap-multicar",name:"Sběrná Multikára",
-        status:"parked",garageId:electricianBaseState.id,createdAt:Date.now()
+        status:"parked",purchased:true,purchasePrice:1000,cargoCapacityKg:55,scrapFocus:"all",
+        garageId:electricianBaseState.id,createdAt:Date.now()
     });
     localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
     renderElectricianBaseFleet();
+    if(window.WorldScrap&&typeof window.WorldScrap.runCollection==="function") window.WorldScrap.runCollection();
 }
 function beginElectricianBasePlacement() {
     if (electricianBaseState) { alert("Elektrikářskou základnu už vlastníš."); return; }
@@ -1858,7 +1921,7 @@ function clearLocalStorage() {
     }, { once: true });
 </script>
 <script src="./road-loader.js?v=20261216-4"></script>
-<script src="./scrap-system.js?v=20261216-4"></script>
+<script src="./scrap-system.js?v=20261216-5"></script>
 <script src="./electrician-felicia.js?v=20261216-3"></script>
 <script src="./electrician-powerline-truck.js?v=20261216-1"></script>
 </body>
