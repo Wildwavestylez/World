@@ -84,12 +84,15 @@
         <div id="gameMenuPanel">
             <button id="electricianBaseMenuButton" type="button" onclick="beginElectricianBasePlacement()">⚡ Elektrikářská základna – 1 000 Kč</button>
             <div id="electricianBaseMenuStatus" style="font-size:12px;color:#536273;margin-top:8px">Zatím nemáš elektrikářskou základnu.</div>
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid #e1e5e9">
+                <button id="clearLocalStorageMenuButton" type="button" onclick="clearLocalStorage()" style="background:#a83232;color:#fff">🗑️ Vymazat LocalStorage</button>
+                <div style="margin-top:6px;font-size:11px;line-height:1.4;color:#8a3b3b">Smaže celý uložený postup hry a obnoví nový začátek.</div>
+            </div>
         </div>
     </details>
 
   <div id="controls">
         <button id="placeBaseButton" onclick="beginBasePlacement()">Umístit základnu 🏚️</button>
-<button onclick="clearLocalStorage()">Vymazat LocalStorage</button>
     </div>  
     <div id="info">
         | Rozloha: <span id="area">0</span> km² | Počet obyvatel: <span id="population">—</span>
