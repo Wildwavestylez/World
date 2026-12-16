@@ -184,17 +184,17 @@
       '<div>⚡ Součástky pro opravu transformátorů: <b>' + kg(stock.transformerParts) + ' ks</b></div>' +
       '<div>🛠️ Součástky pro opravu elektrického vedení: <b>' + kg(stock.powerLineParts) + ' ks</b></div>';
   }
-  async function returnHome(basePoint, fromPoint) {
+  async function returnHome(basePoint, fromPoint, completedTask) {
     const route = routeBetween(fromPoint, basePoint);
     if (!route) {
       show("čeká na cestu zpět", "Silniční síť zatím neobsahuje průjezdnou trasu k základně.");
       return false;
     }
-    show("vrací se na základnu", "Oprava dokončena. Felicia jede zpět do areálu.");
+    show("vrací se na základnu", (completedTask ? completedTask + " " : "Oprava dokončena. ") + "Felicia jede zpět do areálu.");
     await animate(route);
     position = null;
     renderVehicle([basePoint[1], basePoint[0]]);
-    show("zaparkovaná na základně", "Čeká na další porouchanou trafostanici.");
+    show("zaparkovaná na základně", (completedTask ? completedTask + " " : "") + "Čeká na další porouchanou trafostanici.");
     return true;
   }
   async function serviceCycle() {
@@ -274,7 +274,7 @@
       updateWarehouseDisplay();
       show("oprava dokončena", "Cíl: trafostanice " + target.name + " · " + job.label + " oprava hotová · " +
         job.cost.toLocaleString("cs-CZ") + " Kč · spotřebováno " + job.parts + " ks.");
-      await returnHome(basePoint, position);
+      await returnHome(basePoint, position, "Poslední oprava: trafostanice " + target.name + ".");
     } catch (error) {
       console.warn("ELEKTRIKÁŘSKÁ FELICIA:", error);
       show("čeká", "Výjezd se nepodařilo dokončit: " + (error.message || "neznámá chyba"));
