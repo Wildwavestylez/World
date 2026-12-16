@@ -1038,12 +1038,28 @@
             const origin = [from[1], from[0]];
             const destination = [to[1], to[0]];
             const coordinates = [origin];
-            for (const point of path.coordinates) {
-                if (haversine(coordinates[coordinates.length - 1], point) > 1) coordinates.push(point.slice());
+            const keys = [null];
+            path.keys.forEach((key, index) => {
+                const point = path.coordinates[index];
+                if (haversine(coordinates[coordinates.length - 1], point) > 1) {
+                    coordinates.push(point.slice());
+                    keys.push(key);
+                } else {
+                    keys[keys.length - 1] = key;
+                }
+            });
+            if (haversine(coordinates[coordinates.length - 1], destination) > 1) {
+                coordinates.push(destination);
+                keys.push(null);
+            } else {
+                keys[keys.length - 1] = path.keys[path.keys.length - 1];
             }
-            if (haversine(coordinates[coordinates.length - 1], destination) > 1) coordinates.push(destination);
             const distanceM = coordinates.slice(1).reduce((sum, point, index) => sum + haversine(coordinates[index], point), 0);
-            return { coordinates, distanceM };
+            return { coordinates, keys, distanceM };
+        },
+        getVehicleSpeed(vehicleType, fromKey, toKey) {
+            return roadSpeedMps(vehicleType, fromKey, toKey);
+        }
         }
     };
 
