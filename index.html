@@ -125,6 +125,12 @@
                 <div style="font-size:13px;color:#536273;margin:6px 0">Vozidlo určené pro budoucí svoz železného šrotu. Zatím bude zaparkované v areálu základny.</div>
                 <button id="buyScrapMulticarButton" type="button" onclick="buyScrapMulticar()" style="width:100%;padding:12px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Multikáru – 1 000 Kč</button>
             </section>
+            <section style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+                <div style="font-weight:700;margin-bottom:7px">📦 Sklad a zásoby</div>
+                <div style="font-size:13px;color:#536273;margin-bottom:9px">Sklad zatím nemá kapacitní limit. Eviduje oba druhy šrotu a vyrobené opravárenské součástky. Výrobní receptury a spotřebu surovin nastavíme později.</div>
+                <div id="electricianWarehouseStock" style="font-size:14px;line-height:1.8">Načítám sklad…</div>
+                <div style="margin-top:8px;font-size:11px;color:#7a8490">Zásoby se ukládají průběžně a zůstanou zachované i po obnovení hry.</div>
+            </section>
         </div>
     </div>
     <div id="startLocationPanel" role="dialog" aria-modal="true" aria-labelledby="startLocationTitle">
@@ -226,7 +232,42 @@ function renderElectricianBase() {
     electricianBaseMarker.on("click", openElectricianBaseDialog);
 }
 
+const ELECTRICIAN_WAREHOUSE_KEY = "worldElectricianWarehouseState";
+const EMPTY_ELECTRICIAN_WAREHOUSE = { version: 1, ironScrapKg: 0, electricalScrapKg: 0, transformerParts: 0, powerLineParts: 0 };
+let electricianWarehouseState = null;
+function loadElectricianWarehouse() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(ELECTRICIAN_WAREHOUSE_KEY) || "null");
+        electricianWarehouseState = Object.assign({}, EMPTY_ELECTRICIAN_WAREHOUSE, saved && typeof saved === "object" ? saved : {});
+    } catch (_) {
+        electricianWarehouseState = Object.assign({}, EMPTY_ELECTRICIAN_WAREHOUSE);
+    }
+    ["ironScrapKg", "electricalScrapKg", "transformerParts", "powerLineParts"].forEach(key => {
+        const value = Number(electricianWarehouseState[key]);
+        electricianWarehouseState[key] = Number.isFinite(value) && value >= 0 ? value : 0;
+    });
+    saveElectricianWarehouse();
+}
+function saveElectricianWarehouse() {
+    if (!electricianWarehouseState) return;
+    electricianWarehouseState.version = 1;
+    localStorage.setItem(ELECTRICIAN_WAREHOUSE_KEY, JSON.stringify(electricianWarehouseState));
+}
+function renderElectricianWarehouse() {
+    if (!electricianWarehouseState) loadElectricianWarehouse();
+    const node = document.getElementById("electricianWarehouseStock");
+    if (!node) return;
+    const kg = value => value.toLocaleString("cs-CZ", { maximumFractionDigits: 1 });
+    node.innerHTML =
+        '<div>🧲 Železný šrot: <b>' + kg(electricianWarehouseState.ironScrapKg) + ' kg</b></div>' +
+        '<div>🔌 Elektrošrot: <b>' + kg(electricianWarehouseState.electricalScrapKg) + ' kg</b></div>' +
+        '<div style="height:1px;background:#d8dee5;margin:6px 0"></div>' +
+        '<div>⚡ Součástky pro opravu transformátorů: <b>' + kg(electricianWarehouseState.transformerParts) + ' ks</b></div>' +
+        '<div>🛠️ Součástky pro opravu elektrického vedení: <b>' + kg(electricianWarehouseState.powerLineParts) + ' ks</b></div>';
+}
 function openElectricianBaseDialog() {
+    loadElectricianWarehouse();
+    renderElectricianWarehouse();
     renderElectricianBaseFleet();
     const dialog=document.getElementById("electricianBaseDialog");
     if(dialog) dialog.style.display="flex";
