@@ -22,6 +22,12 @@
             font-family: Arial, sans-serif;
             font-size: 16px;
         }
+
+        #gameMenu{position:fixed;top:12px;left:12px;z-index:1500;font-family:Arial,sans-serif}
+        #gameMenu summary{list-style:none;cursor:pointer;background:#172b3b;color:#fff;border-radius:11px;padding:12px 15px;font-weight:700;box-shadow:0 2px 10px #0004}
+        #gameMenu summary::-webkit-details-marker{display:none}
+        #gameMenuPanel{margin-top:7px;padding:10px;background:#fff;border:1px solid #d8dee5;border-radius:12px;box-shadow:0 5px 20px #0003;min-width:210px}
+        #gameMenuPanel button{width:100%;padding:11px;border:0;border-radius:8px;background:#1769aa;color:#fff;font-weight:700;text-align:left}
         #garageDialog{position:fixed;inset:0;z-index:2100;display:none;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;background:rgba(10,18,28,.68);font-family:Arial,sans-serif}
         #garageDialog.open{display:flex}
         #garageDialogCard{width:min(560px,100%);max-height:88dvh;overflow:auto;box-sizing:border-box;background:#fff;border-radius:16px;padding:18px;box-shadow:0 16px 48px rgba(0,0,0,.35)}
@@ -73,6 +79,13 @@
 </head>
 <body>
     <div id="map"></div>
+    <details id="gameMenu">
+        <summary>☰ Menu</summary>
+        <div id="gameMenuPanel">
+            <button id="electricianBaseMenuButton" type="button" onclick="beginElectricianBasePlacement()">⚡ Elektrikářská základna – 1 000 Kč</button>
+            <div id="electricianBaseMenuStatus" style="font-size:12px;color:#536273;margin-top:8px">Zatím nemáš elektrikářskou základnu.</div>
+        </div>
+    </details>
 
   <div id="controls">
         <button id="placeBaseButton" onclick="beginBasePlacement()">Umístit základnu 🏚️</button>
@@ -179,6 +192,89 @@ if (baseState) syncWorldFleetState();
 let awaitingBasePlacement = !baseState;
 let baseMarker = null;
 let basePlacementMode = false;
+let electricianBaseState = null;
+try { electricianBaseState = JSON.parse(localStorage.getItem("worldElectricianBaseState") || "null"); } catch (_) {}
+let electricianBasePlacementMode = false;
+let electricianBaseMarker = null;
+function renderElectricianBase() {
+    if (electricianBaseMarker) { map.removeLayer(electricianBaseMarker); electricianBaseMarker = null; }
+    const status = document.getElementById("electricianBaseMenuStatus");
+    const button = document.getElementById("electricianBaseMenuButton");
+    if (!electricianBaseState || !Array.isArray(electricianBaseState.coordinates)) {
+        if (status) status.textContent = "Zatím nemáš elektrikářskou základnu.";
+        if (button) { button.disabled = false; button.textContent = "⚡ Elektrikářská základna – 1 000 Kč"; }
+        return;
+    }
+    const icon = L.divIcon({ className:"electrician-base-marker", html:'<div style="font-size:30px;text-shadow:0 1px 3px #fff">🏭⚡</div>', iconSize:[48,38], iconAnchor:[24,30] });
+    electricianBaseMarker = L.marker(electricianBaseState.coordinates,{icon,title:"Elektrikářská základna",zIndexOffset:650}).addTo(map);
+    electricianBaseMarker.bindPopup("<b>⚡ Elektrikářská základna</b><br>Opuštěný areál převzatý do správy.<br><small>Sklad a dílna zatím nejsou aktivní.</small>");
+    if (status) status.textContent = "Základna je umístěna na mapě.";
+    if (button) { button.disabled = true; button.textContent = "⚡ Základna už je koupená"; }
+}
+function beginElectricianBasePlacement() {
+    if (electricianBaseState) { alert("Elektrikářskou základnu už vlastníš."); return; }
+    if (awaitingStartingLocation || awaitingBasePlacement || basePlacementMode) {
+        alert("Nejdřív dokonči umístění své hlavní základny."); return;
+    }
+    electricianBasePlacementMode = true;
+    const menu = document.getElementById("gameMenu");
+    if (menu) menu.open = false;
+    const status = document.getElementById("electricianBaseMenuStatus");
+    if (status) status.textContent = "Klikni přímo na budovu v mapě (např. JZD nebo fabriku).";
+    alert("Vyber na mapě opuštěnou budovu, například areál JZD nebo továrny. Potom se ověří, zda nejde o budovu už obsazenou jiným herním objektem.");
+}
+function distanceMeters(a,b) {
+    const rad=x=>x*Math.PI/180, p1=rad(a[0]),p2=rad(b[0]),dp=rad(b[0]-a[0]),dl=rad(b[1]-a[1]);
+    const h=Math.sin(dp/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;
+    return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h));
+}
+function pointInBuilding(point, ring) {
+    let inside=false;
+    for(let i=0,j=ring.length-1;i<ring.length;j=i++) {
+        const xi=ring[i].lon, yi=ring[i].lat, xj=ring[j].lon, yj=ring[j].lat;
+        const crosses=((yi>point[0])!==(yj>point[0])) && (point[1]<(xj-xi)*(point[0]-yi)/(yj-yi+1e-15)+xi);
+        if(crosses) inside=!inside;
+    }
+    return inside;
+}
+async function findOsmBuildingAt(point) {
+    const query='[out:json][timeout:12];way(around:25,'+point[0]+','+point[1]+')[building];out geom;';
+    const response=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:"data="+encodeURIComponent(query)});
+    if(!response.ok) throw new Error("OpenStreetMap teď neodpovídá (HTTP "+response.status+").");
+    const data=await response.json();
+    const matches=(data.elements||[]).filter(item=>item.geometry&&item.geometry.length>=4&&pointInBuilding(point,item.geometry));
+    return matches.sort((a,b)=>Math.abs((Number(a.tags?.["building:levels"])||1)-(Number(b.tags?.["building:levels"])||1)))[0]||null;
+}
+function hasExistingGameBuilding(point) {
+    let occupied=false;
+    map.eachLayer(layer=>{
+        if(occupied || !(layer instanceof L.Marker)) return;
+        const ll=layer.getLatLng();
+        if(distanceMeters(point,[ll.lat,ll.lng])<22) occupied=true;
+    });
+    return occupied;
+}
+async function confirmElectricianBasePlacement(point) {
+    const status=document.getElementById("electricianBaseMenuStatus");
+    if(status) status.textContent="Ověřuji budovu v OpenStreetMap…";
+    if(!isPointInPolygon(point,polygonPoints)) throw new Error("Budova musí ležet uvnitř již objeveného území.");
+    if(hasExistingGameBuilding(point)) throw new Error("Tady už je umístěný jiný herní objekt. Vyber jinou budovu.");
+    const building=await findOsmBuildingAt(point);
+    if(!building) throw new Error("Na tomto místě jsem nenašel půdorys budovy v OpenStreetMap. Klikni přímo dovnitř budovy.");
+    if(hasExistingGameBuilding(point)) throw new Error("Tuto budovu mezitím obsadil jiný herní objekt.");
+    if(typeof window.getWorldWalletBalance!=="function"||window.getWorldWalletBalance()<1000) throw new Error("Na koupi základny potřebuješ 1 000 Kč.");
+    if(!confirm("Převzít tuto opuštěnou budovu jako elektrikářskou základnu za 1 000 Kč?")) {
+        if(status) status.textContent="Výběr můžeš zopakovat na jiné budově.";
+        return;
+    }
+    if(!window.spendWorldWallet(1000)) throw new Error("V pokladně už nemáš dostatek peněz.");
+    electricianBaseState={id:"electrician-base-1",coordinates:point,osmWayId:building.id,buildingType:building.tags?.building||"yes",name:building.tags?.name||"Opuštěný areál",cost:1000,createdAt:Date.now(),version:1};
+    localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
+    electricianBasePlacementMode=false;
+    renderElectricianBase();
+    if(status) status.textContent="Základna koupena za 1 000 Kč.";
+}
+
 let currentIndex = 0;
 let polygonPoints;
 
@@ -791,7 +887,17 @@ function beginBasePlacement() {
     const placementStatus = document.getElementById("roadPlacementStatus");
     if (placementStatus) placementStatus.textContent = "Vyber místo uvnitř modrého polygonu. Základnu můžeš umístit kamkoliv v jeho hranicích.";
 }
-map.on("click", function(event) {
+map.on("click", async function(event) {
+    if (electricianBasePlacementMode) {
+        const point=[event.latlng.lat,event.latlng.lng];
+        try { await confirmElectricianBasePlacement(point); }
+        catch(error) {
+            const status=document.getElementById("electricianBaseMenuStatus");
+            if(status) status.textContent=error.message||"Budovu se nepodařilo ověřit.";
+            alert(error.message||"Budovu se nepodařilo ověřit.");
+        }
+        return;
+    }
     if (!basePlacementMode) return;
     const point = [event.latlng.lat, event.latlng.lng];
     if (!isPointInPolygon(point, polygonPoints)) {
@@ -816,6 +922,7 @@ if (baseState) {
 } else if (!awaitingStartingLocation) {
     setTimeout(beginBasePlacement, 250);
 }
+if (electricianBaseState) renderElectricianBase();
 
 function startExpansionWave(points) {
     if (!points.length) return;
