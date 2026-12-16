@@ -1035,10 +1035,15 @@
             if (!start || !end) return null;
             const path = shortestPath(start.node.key, end.node.key);
             if (!path || !path.coordinates.length) return null;
-            const coordinates = path.coordinates.map(point => point.slice());
+            const origin = [from[1], from[0]];
             const destination = [to[1], to[0]];
-            if (haversine(coordinates[coordinates.length - 1], destination) > 2) coordinates.push(destination);
-            return { coordinates, distanceM: path.distance + haversine(path.coordinates[path.coordinates.length - 1], destination) };
+            const coordinates = [origin];
+            for (const point of path.coordinates) {
+                if (haversine(coordinates[coordinates.length - 1], point) > 1) coordinates.push(point.slice());
+            }
+            if (haversine(coordinates[coordinates.length - 1], destination) > 1) coordinates.push(destination);
+            const distanceM = coordinates.slice(1).reduce((sum, point, index) => sum + haversine(coordinates[index], point), 0);
+            return { coordinates, distanceM };
         }
     };
 
