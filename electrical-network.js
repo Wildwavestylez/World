@@ -398,6 +398,27 @@
       const record = currentTransformerStates.get(settlementId);
       return record ? { ...record } : null;
     },
+    async repairTransformer(settlementId) {
+      const item = currentNodes.get(settlementId);
+      const record = currentTransformerStates.get(settlementId);
+      if (!item || !record || record.repairClass === "functional") return { success: false, reason: "not-needed" };
+      const now = Date.now();
+      const repaired = {
+        ...record,
+        conditionPercent: 100,
+        ...repairProfile(100),
+        status: "functional",
+        yearsWithoutMaintenance: 0,
+        lastRepairAt: now,
+        maintenanceHistory: [...(Array.isArray(record.maintenanceHistory) ? record.maintenanceHistory : []), {
+          type: "transformer-repair", at: now, conditionBefore: record.conditionPercent,
+          conditionAfter: 100, vehicle: "electrician-felicia-1"
+        }]
+      };
+      await putMeta(repaired);
+      currentTransformerStates.set(settlementId, repaired);
+      return { success: true, transformer: { ...repaired } };
+    },
     getState() {
       const nodes = Array.from(currentNodes.values());
       const connections = Array.from(edges.values());
@@ -406,7 +427,7 @@
         sourceId,
         connections,
         settlements: nodes.map(item => ({
-          id: item.id, name: item.name, supply: Math.round((supply.get(item.id) || 0) * 100),
+          id: item.id, name: item.name, coordinates: Array.isArray(item.transformerCoordinates) ? item.transformerCoordinates.slice() : null, supply: Math.round((supply.get(item.id) || 0) * 100),
           status: (supply.get(item.id) || 0) >= 0.999 ? "green" : (supply.get(item.id) || 0) > 0 ? "orange" : "red",
           transformer: currentTransformerStates.get(item.id) ? { ...currentTransformerStates.get(item.id) } : null
         })),
