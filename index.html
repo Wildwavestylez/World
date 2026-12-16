@@ -128,9 +128,23 @@
             </section>
             <section style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
                 <div style="font-weight:700;margin-bottom:7px">📦 Sklad a zásoby</div>
-                <div style="font-size:13px;color:#536273;margin-bottom:9px">Sklad zatím nemá kapacitní limit. Eviduje oba druhy šrotu a vyrobené opravárenské součástky. Výrobní receptury a spotřebu surovin nastavíme později.</div>
+                <div style="font-size:13px;color:#536273;margin-bottom:9px">Sklad nemá kapacitní limit. Šrot se spotřebovává při zahájení výroby a hotové součástky se ukládají do zásob.</div>
                 <div id="electricianWarehouseStock" style="font-size:14px;line-height:1.8">Načítám sklad…</div>
                 <div style="margin-top:8px;font-size:11px;color:#7a8490">Zásoby se ukládají průběžně a zůstanou zachované i po obnovení hry.</div>
+            </section>
+            <section style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#fff">
+                <div style="font-weight:700;margin-bottom:7px">🏭 Výrobna součástek</div>
+                <div style="font-size:13px;color:#536273;line-height:1.5;margin-bottom:9px">
+                    <b>⚡ Součástka na trafo:</b> 5 kg železného šrotu + 3 kg elektrošrotu · 3 minuty.<br>
+                    <b>🛠️ Součástka na elektrické vedení:</b> 8 kg železného šrotu + 6 kg elektrošrotu · 5 minut.
+                </div>
+                <div id="electricianProductionStatus" aria-live="polite" style="padding:9px;border-radius:8px;background:#eef3f6;color:#46515c;font-size:13px;line-height:1.5">Výroba je připravena.</div>
+                <div style="display:flex;flex-wrap:wrap;gap:7px;margin-top:9px">
+                    <button id="produceTransformerButton" type="button" onclick="startElectricianProduction('transformer')" style="flex:1 1 150px;padding:10px;border:0;border-radius:8px;background:#1769aa;color:#fff;font-weight:700">Vyrobit součástku na trafo</button>
+                    <button id="producePowerLineButton" type="button" onclick="startElectricianProduction('powerLine')" style="flex:1 1 150px;padding:10px;border:0;border-radius:8px;background:#1769aa;color:#fff;font-weight:700">Vyrobit součástku na vedení</button>
+                </div>
+                <button id="toggleElectricianAutoProductionButton" type="button" onclick="toggleElectricianAutoProduction()" style="width:100%;margin-top:8px;padding:11px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Zapnout automatickou střídavou výrobu</button>
+                <div style="margin-top:7px;font-size:11px;color:#7a8490">Automatický režim střídá trafo → vedení → trafo… a při nedostatku surovin se sám pozastaví. Rozpracovaná výroba doběhne i po zavření hry.</div>
             </section>
         </div>
     </div>
@@ -266,9 +280,115 @@ function renderElectricianWarehouse() {
         '<div>⚡ Součástky pro opravu transformátorů: <b>' + kg(electricianWarehouseState.transformerParts) + ' ks</b></div>' +
         '<div>🛠️ Součástky pro opravu elektrického vedení: <b>' + kg(electricianWarehouseState.powerLineParts) + ' ks</b></div>';
 }
+
+const ELECTRICIAN_PRODUCTION_KEY = "worldElectricianProductionState";
+const ELECTRICIAN_RECIPES = {
+    transformer: { label: "součástka na trafo", iron: 5, electrical: 3, duration: 3 * 60 * 1000, stock: "transformerParts" },
+    powerLine: { label: "součástka na elektrické vedení", iron: 8, electrical: 6, duration: 5 * 60 * 1000, stock: "powerLineParts" }
+};
+let electricianProductionState = null;
+function loadElectricianProduction() {
+    try { electricianProductionState = JSON.parse(localStorage.getItem(ELECTRICIAN_PRODUCTION_KEY) || "null"); } catch (_) { electricianProductionState = null; }
+    if (!electricianProductionState || typeof electricianProductionState !== "object") electricianProductionState = { version: 1, mode: "manual", nextType: "transformer", active: null };
+    if (!["manual", "auto"].includes(electricianProductionState.mode)) electricianProductionState.mode = "manual";
+    if (!ELECTRICIAN_RECIPES[electricianProductionState.nextType]) electricianProductionState.nextType = "transformer";
+    if (electricianProductionState.active && !ELECTRICIAN_RECIPES[electricianProductionState.active.type]) electricianProductionState.active = null;
+    saveElectricianProduction();
+}
+function saveElectricianProduction() {
+    if (!electricianProductionState) return;
+    electricianProductionState.version = 1;
+    localStorage.setItem(ELECTRICIAN_PRODUCTION_KEY, JSON.stringify(electricianProductionState));
+}
+function beginProductionJob(type, startAt) {
+    const recipe = ELECTRICIAN_RECIPES[type];
+    if (!recipe || electricianWarehouseState.ironScrapKg < recipe.iron || electricianWarehouseState.electricalScrapKg < recipe.electrical) return false;
+    electricianWarehouseState.ironScrapKg = Number((electricianWarehouseState.ironScrapKg - recipe.iron).toFixed(2));
+    electricianWarehouseState.electricalScrapKg = Number((electricianWarehouseState.electricalScrapKg - recipe.electrical).toFixed(2));
+    saveElectricianWarehouse();
+    electricianProductionState.active = { type, startedAt: startAt, finishAt: startAt + recipe.duration };
+    if (electricianProductionState.mode === "auto") electricianProductionState.nextType = type === "transformer" ? "powerLine" : "transformer";
+    saveElectricianProduction();
+    return true;
+}
+function advanceElectricianProduction(now = Date.now()) {
+    if (!electricianProductionState) loadElectricianProduction();
+    if (!electricianWarehouseState) loadElectricianWarehouse();
+    let changed = false, guard = 0;
+    while (electricianProductionState.active && electricianProductionState.active.finishAt <= now && guard++ < 1000) {
+        const job = electricianProductionState.active, recipe = ELECTRICIAN_RECIPES[job.type];
+        electricianWarehouseState[recipe.stock] = (Number(electricianWarehouseState[recipe.stock]) || 0) + 1;
+        const finishedAt = job.finishAt;
+        electricianProductionState.active = null;
+        saveElectricianWarehouse();
+        changed = true;
+        if (electricianProductionState.mode === "auto") {
+            if (!beginProductionJob(electricianProductionState.nextType, finishedAt)) break;
+        }
+    }
+    if (changed) saveElectricianProduction();
+    renderElectricianWarehouse();
+    renderElectricianProduction();
+}
+function startElectricianProduction(type) {
+    if (!ELECTRICIAN_RECIPES[type]) return;
+    if (!electricianWarehouseState) loadElectricianWarehouse();
+    if (!electricianProductionState) loadElectricianProduction();
+    advanceElectricianProduction();
+    if (electricianProductionState.active) return;
+    electricianProductionState.mode = "manual";
+    const recipe = ELECTRICIAN_RECIPES[type];
+    if (!beginProductionJob(type, Date.now())) {
+        alert("Na výrobu " + recipe.label + " potřebuješ " + recipe.iron + " kg železného šrotu a " + recipe.electrical + " kg elektrošrotu.");
+        renderElectricianProduction();
+        return;
+    }
+    renderElectricianWarehouse();
+    renderElectricianProduction();
+}
+function toggleElectricianAutoProduction() {
+    if (!electricianWarehouseState) loadElectricianWarehouse();
+    if (!electricianProductionState) loadElectricianProduction();
+    advanceElectricianProduction();
+    electricianProductionState.mode = electricianProductionState.mode === "auto" ? "manual" : "auto";
+    if (electricianProductionState.mode === "auto" && !electricianProductionState.active) {
+        if (!beginProductionJob(electricianProductionState.nextType, Date.now())) {
+            electricianProductionState.mode = "manual";
+            saveElectricianProduction();
+            alert("Automatickou výrobu nelze spustit: ve skladu není dost surovin pro další součástku.");
+        }
+    }
+    saveElectricianProduction();
+    renderElectricianWarehouse();
+    renderElectricianProduction();
+}
+function renderElectricianProduction() {
+    const node = document.getElementById("electricianProductionStatus");
+    const autoButton = document.getElementById("toggleElectricianAutoProductionButton");
+    const transformerButton = document.getElementById("produceTransformerButton");
+    const lineButton = document.getElementById("producePowerLineButton");
+    if (!node || !electricianProductionState || !electricianWarehouseState) return;
+    const job = electricianProductionState.active, now = Date.now();
+    if (job) {
+        const recipe = ELECTRICIAN_RECIPES[job.type], remaining = Math.max(0, job.finishAt - now);
+        const minutes = Math.floor(remaining / 60000), seconds = Math.ceil((remaining % 60000) / 1000);
+        node.textContent = "Probíhá výroba: " + recipe.label + " · zbývá " + minutes + ":" + String(seconds).padStart(2, "0") + (electricianProductionState.mode === "auto" ? " · automatické střídání zapnuto" : " · ruční režim");
+    } else if (electricianProductionState.mode === "auto") {
+        node.textContent = "Automatická výroba pozastavena: chybí suroviny pro " + ELECTRICIAN_RECIPES[electricianProductionState.nextType].label + ". Doplň sklad a znovu ji zapni.";
+    } else {
+        node.textContent = "Výrobna je volná. Vyber součástku, kterou chceš vyrobit.";
+    }
+    if (autoButton) autoButton.textContent = electricianProductionState.mode === "auto" ? "Vypnout automatickou střídavou výrobu" : "Zapnout automatickou střídavou výrobu";
+    if (transformerButton) transformerButton.disabled = !!job;
+    if (lineButton) lineButton.disabled = !!job;
+}
+
 function openElectricianBaseDialog() {
     loadElectricianWarehouse();
+    loadElectricianProduction();
+    advanceElectricianProduction();
     renderElectricianWarehouse();
+    renderElectricianProduction();
     renderElectricianBaseFleet();
     const dialog=document.getElementById("electricianBaseDialog");
     if(dialog) dialog.style.display="flex";
