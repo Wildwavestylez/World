@@ -94,8 +94,12 @@
         } catch (_) { return null; }
     }
 
-    function saveVehiclePosition(vehicleId, point) {
+    const vehiclePositionSaveAt = new Map();
+    function saveVehiclePosition(vehicleId, point, force = false) {
         if (!vehicleId || !Array.isArray(point) || point.length < 2 || !point.every(Number.isFinite)) return;
+        const now = Date.now(), last = vehiclePositionSaveAt.get(String(vehicleId)) || 0;
+        if (!force && now - last < 1000) return;
+        vehiclePositionSaveAt.set(String(vehicleId), now);
         try {
             const saved = JSON.parse(localStorage.getItem(VEHICLE_POSITION_STORAGE_KEY) || "{}") || {};
             saved[String(vehicleId)] = [Number(point[0]), Number(point[1])];
@@ -541,7 +545,7 @@
                     const point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
                     renderVehicleMarker(point, b);
                     vehiclePosition = [point[1], point[0]];
-                    saveVehiclePosition("vehicle-multicar-1", vehiclePosition);
+                    saveVehiclePosition("vehicle-multicar-1", vehiclePosition, t >= 1);
                     if (t < 1) requestAnimationFrame(frame);
                     else resolve();
                 }
@@ -796,7 +800,7 @@
                     renderLiazMarker(point, vehicleId);
                     const savedPoint = [point[1], point[0]];
                     liazPositions.set(vehicleId, savedPoint);
-                    saveVehiclePosition(vehicleId, savedPoint);
+                    saveVehiclePosition(vehicleId, savedPoint, t >= 1);
                     if (t < 1) requestAnimationFrame(frame);
                     else resolve();
                 }
@@ -914,7 +918,7 @@
         const coords=path.coordinates; if(!coords||coords.length<2)return;
         for(let i=1;i<coords.length;i++){
             const from=coords[i-1],to=coords[i],fromKey=path.keys?.[i-1]??graphNodeKey(from),toKey=path.keys?.[i]??graphNodeKey(to),speed=(fromKey==null||toKey==null)?TERRAIN_SPEED_MPS:FINISHER_SPEED_MPS,duration=Math.max(180,haversine(from,to)/speed*1000),started=performance.now();
-            await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration),point=[from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],savedPoint=[point[1],point[0]];renderFinisherMarker(point,vehicleId);finisherPositions.set(vehicleId,savedPoint);saveVehiclePosition(vehicleId,savedPoint);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
+            await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-started)/duration),point=[from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t],savedPoint=[point[1],point[0]];renderFinisherMarker(point,vehicleId);finisherPositions.set(vehicleId,savedPoint);saveVehiclePosition(vehicleId,savedPoint,t>=1);if(t<1)requestAnimationFrame(frame);else resolve();}requestAnimationFrame(frame);});
         }
     }
     function getDeployedFinisherIds() {
