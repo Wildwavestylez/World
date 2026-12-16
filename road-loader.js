@@ -689,7 +689,8 @@
             if (!origin) return;
             const preferredBearing = preferredFleetBearing("vehicle-multicar-1", true);
             const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
-            if (job) job.path = withOffroadStart(job.path, position || baseState.coordinates);
+            // Vehicle/base coordinates are [lat, lon]; graph path coordinates are [lon, lat].
+            // Start the route from the actual parked/current vehicle position exactly once.
             if (job) job.path = withOffroadStart(job.path, vehiclePosition || baseState.coordinates);
             if (!job) {
                 await returnToBase();
