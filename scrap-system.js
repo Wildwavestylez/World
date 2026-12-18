@@ -42,21 +42,31 @@ function clearTrip(vehicle){localStorage.removeItem(tripKey(vehicle));}
 async function animate(route,vehicle,trip){const coords=route&&route.coordinates;if(!coords||coords.length<2)return true;let lastSave=0;for(let i=1;i<coords.length;i++){const a=coords[i-1],b=coords[i],fromKey=route.keys?.[i-1],toKey=route.keys?.[i];const speedProfile=vehicle.type==="scrap-small-tractor"?"smalltractor":vehicle.type==="scrap-large-tractor"?"largetractor":"multicar";let speed=window.WorldRoads.getVehicleSpeed(speedProfile,fromKey,toKey);if(!Number.isFinite(speed)||speed<=0)speed=(speedProfile==="smalltractor"?20:speedProfile==="largetractor"?20:12)/3.6;const duration=Math.max(180,dist(a,b)/speed*1000),start=performance.now();const completed=await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-start)/duration),point=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];renderVehicle(point,vehicle);trip.position=point;if(now-lastSave>=1000){saveTrip(vehicle,trip);lastSave=now;}if(trip.returnRequested){saveTrip(vehicle,trip);resolve(false);return;}if(t<1)requestAnimationFrame(frame);else{trip.position=[b[0],b[1]];saveTrip(vehicle,trip);resolve(true);}}requestAnimationFrame(frame);});if(!completed)return false;}return true;}
 function warehouseDeposit(load,tripId){let w;try{w=JSON.parse(localStorage.getItem(WAREHOUSE_KEY)||"null")||{};}catch(_){w={};}w=Object.assign({version:1,ironScrapKg:0,electricalScrapKg:0,transformerParts:0,powerLineParts:0},w);w.ironScrapKg=Number(w.ironScrapKg)||0;w.electricalScrapKg=Number(w.electricalScrapKg)||0;w.scrapDeliveredTrips=Array.isArray(w.scrapDeliveredTrips)?w.scrapDeliveredTrips:[];if(tripId&&w.scrapDeliveredTrips.includes(tripId))return false;w.ironScrapKg+=Number(load.iron)||0;w.electricalScrapKg+=Number(load.electrical)||0;if(tripId){w.scrapDeliveredTrips.push(tripId);if(w.scrapDeliveredTrips.length>100)w.scrapDeliveredTrips=w.scrapDeliveredTrips.slice(-100);}localStorage.setItem(WAREHOUSE_KEY,JSON.stringify(w));return true;}
 function nearestPile(from,excluded,focus){
+const origin=[from[1],from[0]];
+// Keep collection local: don't send a tractor across the whole territory
+// just because the next pile happens to be the only reachable one.
+const LOCAL_RADIUS_M=8000, ROUTE_CANDIDATE_LIMIT=24;
 const candidates=[];
 for(const x of records.values()){
 if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id))continue;
 if(focus==="iron"&&x.type!=="iron")continue;
 if(focus==="electrical"&&x.type!=="electrical")continue;
-candidates.push({pile:x,direct:dist([from[1],from[0]],[x.coordinates[0],x.coordinates[1]])});
+const direct=dist(origin,[x.coordinates[0],x.coordinates[1]]);
+if(direct>LOCAL_RADIUS_M)continue;
+candidates.push({pile:x,direct});
 }
 candidates.sort((a,b)=>a.direct-b.direct);
-// Pick the closest reachable pile by actual road distance. Route-check candidates
-// in direct-distance order; stop at the first valid route to avoid map-wide trips.
-for(const c of candidates){
-const x=c.pile,route=window.WorldRoads.getRoute([from[1],from[0]],[x.coordinates[1],x.coordinates[0]]);
-if(route)return{pile:x,route};
+// Compare actual road distance among a bounded set of nearby piles.
+// This avoids both map-wide route searches and choosing a far-away target.
+let best=null;
+for(const c of candidates.slice(0,ROUTE_CANDIDATE_LIMIT)){
+const x=c.pile,route=window.WorldRoads.getRoute(origin,[x.coordinates[1],x.coordinates[0]]);
+if(!route)continue;
+const roadDistance=Number(route.distanceM);
+const score=Number.isFinite(roadDistance)&&roadDistance>0?roadDistance:c.direct;
+if(!best||score<best.score)best={pile:x,route,score};
 }
-return null;
+return best?{pile:best.pile,route:best.route}:null;
 }
 async function collectWithVehicle(vehicle,base){
 const capacity=vehicleCapacity(vehicle);let trip=readTrip(vehicle);
