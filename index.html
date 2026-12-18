@@ -1661,9 +1661,14 @@ function expandPolygon() {
                 if (updatedAnchorIndex >= 0) expansionWave.anchorIndex = updatedAnchorIndex;
             }
         }
+        const previousBoundary=polygonPoints.map(p=>p.slice());
         polygonPoints=working.map(p=>unprojectPoint(p,cosLat));
         polygon.setLatLngs(polygonPoints);
         updateExpansionWaveHighlight();
+        // Šrot generujeme jen v nově získaném pásu, ne v již vlastněném území.
+        if(turn%15===0 && window.WorldScrap && typeof window.WorldScrap.onTerritoryExpanded==="function"){
+            window.WorldScrap.onTerritoryExpanded(previousBoundary);
+        }
         const area=calculatePolygonArea(polygonPoints);
         document.getElementById("area").textContent=area.toFixed(2);
         // Populační dotaz je oddělený od animační smyčky; neblokuje růst polygonu.
