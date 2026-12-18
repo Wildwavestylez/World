@@ -38,7 +38,7 @@ function escapePopupText(value){return String(value??"").replace(/[&<>"']/g,char
 // Uses already-loaded local settlement/transformer data; no network request or animation-frame work.
 function pileAreaLabel(pile){
 if(pile.source==="transformer"){
-const match=String(pile.id).match(/^transformer:(.+):(iron:\\d+|electrical)$/);
+const match=String(pile.id).match(/^transformer:(.+):(iron:\d+|electrical)$/);
 const transformerId=match?match[1]:null;
 if(transformerId&&window.WorldSettlements&&typeof window.WorldSettlements.getTransformers==="function"){
 const transformer=window.WorldSettlements.getTransformers().find(x=>String(x.id)===transformerId);
