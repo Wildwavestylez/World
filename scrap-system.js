@@ -2,7 +2,7 @@
 (() => {
 "use strict";
 const DB="world-scrap-cache", STORE="piles", markers=new Map(), records=new Map();
-const DEFAULT_CAPACITY_KG=55, CYCLE_MS=30000, WAREHOUSE_KEY="worldElectricianWarehouseState";
+const DEFAULT_CAPACITY_KG=55, CYCLE_MS=5000, WAREHOUSE_KEY="worldElectricianWarehouseState";
 let dbPromise=null,mapRef=null,busy=false,vehicleMarkers=new Map(),vehicleTimer=null;
 const activeVehicleCycles=new Set(),reservedPiles=new Set();
 function openDb(){if(dbPromise)return dbPromise;dbPromise=new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:"id"});};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});return dbPromise;}
