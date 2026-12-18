@@ -74,6 +74,9 @@ const deployedState=baseState();const deployedVehicle=deployedState&&deployedSta
 try{
 let load={iron:0,electrical:0},total=0,position=[base.coordinates[1],base.coordinates[0]],excluded=new Set();
 if(trip){
+// Version 1 trips can retain old distant targets from before local collection.
+// Keep cargo and saved position, but discard that stale target on migration.
+if(Number(trip.version)<2){trip.targetId=null;trip.targetName=null;trip.version=2;saveTrip(vehicle,trip);}
 trip.load=trip.load||{iron:0,electrical:0};load={iron:Number(trip.load.iron)||0,electrical:Number(trip.load.electrical)||0};total=Number(trip.total)||load.iron+load.electrical;position=Array.isArray(trip.position)?trip.position:[base.coordinates[1],base.coordinates[0]];
 if(trip.phase==="returning"||trip.returnRequested){trip.phase="returning";trip.returnRequested=false;
 const home=window.WorldRoads.getRoute([position[1],position[0]],base.coordinates);
@@ -89,7 +92,7 @@ if(trip.targetId){const target=records.get(trip.targetId);if(target&&target.stat
 while(total<capacity){
 const job=nearestPile(position,excluded,vehicle.scrapFocus||"all");if(!job)break;
 excluded.add(job.pile.id);
-trip={version:1,tripId:vehicle.id+":"+Date.now(),load:{...load},total,position:[...position],phase:"loading",targetId:job.pile.id,targetName:job.pile.type==="electrical"?"Hromada elektrošrotu":"Hromada železného šrotu",startedAt:Date.now()};
+trip={version:2,tripId:vehicle.id+":"+Date.now(),load:{...load},total,position:[...position],phase:"loading",targetId:job.pile.id,targetName:job.pile.type==="electrical"?"Hromada elektrošrotu":"Hromada železného šrotu",startedAt:Date.now()};
 saveTrip(vehicle,trip);
 status(vehicle.name+" jede pro "+(job.pile.type==="electrical"?"elektrošrot":"železný šrot")+" · "+total.toFixed(1)+"/"+capacity+" kg");
 reservedPiles.add(job.pile.id);let reached=false;try{reached=await animate(job.route,vehicle,trip);}finally{reservedPiles.delete(job.pile.id);}position=Array.isArray(trip.position)?trip.position:position;if(!reached||trip.returnRequested){trip.phase="returning";trip.targetName="Základna";trip.returnRequested=false;saveTrip(vehicle,trip);const urgentHome=window.WorldRoads.getRoute([position[1],position[0]],base.coordinates);if(urgentHome){status(vehicle.name+" se vrací na základnu na žádost hráče…");const arrived=await animate(urgentHome,vehicle,trip);if(arrived){if(total>0)warehouseDeposit(load,trip.tripId);clearTrip(vehicle);status(vehicle.name+(total>0?" vysypal předčasný náklad na základně.":" se vrátil na základnu bez nákladu."));}else saveTrip(vehicle,trip);}else{trip.returnRequested=true;saveTrip(vehicle,trip);status(vehicle.name+": návratová cesta není dostupná, náklad zůstává uložen.");}return;}
