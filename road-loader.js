@@ -777,6 +777,7 @@
             renderVehicleMarker(job.path.coordinates[0], job.path.coordinates[1]);
             updateVehiclePanel("na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
             await animateVehicleAlong(job.path);
+            if (baseState?.legacyMulticarSold) return;
             vehiclePosition = [job.target.point[1], job.target.point[0]];
             const cost = repairCost(job.segment);
             const wallet = typeof window.getWorldWalletBalance === "function" ? window.getWorldWalletBalance() : 0;
@@ -787,6 +788,7 @@
             }
             updateVehiclePanel("opravuje silnici", "Provizorní oprava úseku " + Math.round(job.segment.lengthM) + " m · " + cost.toFixed(2) + " Kč.");
             await new Promise(resolve => setTimeout(resolve, REPAIR_DURATION_MS));
+            if (baseState?.legacyMulticarSold) return;
             await saveSegmentState(job.segment.id, "orange");
             vehiclePosition = [job.target.point[1], job.target.point[0]];
             updateVehiclePanel("hotovo", "Úsek byl změněn na oranžový. Hledám další práci.");
@@ -1141,6 +1143,13 @@
     }
 
     window.WorldRoads = {
+        stopMulticarAutomation() {
+            if (baseState) baseState.legacyMulticarSold = true;
+            if (vehicleTimer) clearInterval(vehicleTimer);
+            vehicleTimer = null;
+            vehicleBusy = false;
+            if (vehicleMarker) { map.removeLayer(vehicleMarker); vehicleMarker = null; }
+        },
         getSegments() { return Array.from(segmentObjects.values()).map(segment => ({ id: segment.id, highway: segment.highway, coordinates: segment.coordinates.map(point => point.slice()), lengthM: segment.lengthM, condition: segmentStates.get(segment.id) || "red" })); },
         getRoute(from, to) {
             const start = nearestGraphNode(from), end = nearestGraphNode(to);
