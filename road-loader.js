@@ -920,7 +920,6 @@
             updateLiazPanel(vehicleId, "opravuje silnici", "Provizorní oprava úseku " + Math.round(job.segment.lengthM) + " m · " + cost.toFixed(2) + " Kč.");
             await new Promise(resolve => setTimeout(resolve, LIAZ_REPAIR_DURATION_MS));
             await saveSegmentState(job.segment.id, "orange");
-            redrawRoads();
             updateLiazPanel(vehicleId, "hotovo", "Úsek změněn na oranžový. Hledám další práci.");
         } catch (error) {
             console.warn("Údržba " + vehicleId + " selhala:", error);
@@ -1042,7 +1041,7 @@
             const wallet=typeof window.getWorldWalletBalance==="function"?window.getWorldWalletBalance():0;
             if(wallet+1e-8<cost||typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(cost)){console.info("Finišer čeká na finance; potřebuje "+cost+" Kč.");return;}
             await new Promise(resolve=>setTimeout(resolve,MODERN_FINISHER_WORK_DURATION_MS));
-            await saveSegmentState(job.segment.id,"green");redrawRoads();
+            await saveSegmentState(job.segment.id,"green");
         }catch(error){console.warn("Práce finišeru "+vehicleId+" selhala:",error);}
         finally{if(claimedId)claimedSegments.delete(claimedId);modernFinisherBusy.delete(vehicleId);}
     }
