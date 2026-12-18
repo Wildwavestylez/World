@@ -33,7 +33,37 @@ function hasVehicle(){return scrapVehicles().length>0;}
 function vehicleCapacity(v){const saved=Number(v.cargoCapacityKg);if(Number.isFinite(saved)&&saved>0)return saved;if(v.type==="scrap-large-tractor")return 350;if(v.type==="scrap-small-tractor")return 150;return DEFAULT_CAPACITY_KG;}
 function vehicleEmoji(v){return v.type==="scrap-large-tractor"?"🚜":v.type==="scrap-small-tractor"?"🚜":"🚚";}
 function status(text){const n=document.getElementById("scrapCollectionStatus");if(n)n.textContent=text;}
-function vehiclePopupHtml(vehicle){const trip=readTrip(vehicle),load=trip&&trip.load||{iron:0,electrical:0},total=(Number(load.iron)||0)+(Number(load.electrical)||0),capacity=vehicleCapacity(vehicle),phase=trip&&trip.phase==="returning"?"Na základnu":trip&&trip.phase==="loading"?"Pro šrot":"Na základně",target=trip&&trip.targetName?"<br>Cíl: <b>"+trip.targetName+"</b>":"",focus=vehicle.scrapFocus||"all",action=trip&&trip.phase!=="returning"?'<button type="button" onclick="window.WorldScrap.sendHome(\''+vehicle.id+'\')" style="margin-top:9px;padding:8px 11px;border:0;border-radius:7px;background:#1769aa;color:#fff;font-weight:700">🏠 Poslat na základnu</button>':"<small>Čeká na další svozový cyklus.</small>",selector='<label style="display:block;margin-top:10px;font-size:12px;font-weight:700">Zaměření svozu</label><select aria-label="Zaměření svozu" onchange="window.WorldScrap.setVehicleFocus(\''+vehicle.id+'\',this.value)" style="width:100%;margin-top:4px;padding:8px;border:1px solid #cbd5df;border-radius:7px;background:#fff"><option value="all"'+(focus==="all"?" selected":"")+' >Všechen šrot</option><option value="iron"'+(focus==="iron"?" selected":"")+' >Pouze železný šrot</option><option value="electrical"'+(focus==="electrical"?" selected":"")+' >Pouze elektrošrot</option></select>';return "<div style='min-width:190px'><b>"+vehicleEmoji(vehicle)+" "+vehicle.name+"</b><br>Stav: <b>"+phase+"</b>"+target+"<br>Naloženo: <b>"+total.toFixed(1)+" / "+capacity+" kg</b><br>🔩 Železný šrot: "+(Number(load.iron)||0).toFixed(1)+" kg<br>🔌 Elektrošrot: "+(Number(load.electrical)||0).toFixed(1)+" kg"+(trip&&trip.returnRequested?"<br><small>⏳ Návrat byl vyžádán…</small>":"")+"<br>"+selector+"<br>"+action+"</div>";}
+function escapePopupText(value){return String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));}
+// Resolve the area once when a pile becomes the vehicle's target.
+// Uses already-loaded local settlement/transformer data; no network request or animation-frame work.
+function pileAreaLabel(pile){
+if(pile.source==="transformer"){
+const match=String(pile.id).match(/^transformer:(.+):(iron:\\d+|electrical)$/);
+const transformerId=match?match[1]:null;
+if(transformerId&&window.WorldSettlements&&typeof window.WorldSettlements.getTransformers==="function"){
+const transformer=window.WorldSettlements.getTransformers().find(x=>String(x.id)===transformerId);
+if(transformer){
+const settlements=window.WorldSettlements.getSettlements();
+const settlement=settlements.find(x=>String(x.id)===String(transformer.settlementId));
+return settlement?"u trafostanice · "+settlement.name:"u trafostanice";
+}
+}
+}
+if(window.WorldSettlements&&typeof window.WorldSettlements.getSettlements==="function"){
+const settlements=window.WorldSettlements.getSettlements();
+let nearest=null,nearestDistance=Infinity;
+for(const settlement of settlements){
+const coords=[Number(settlement.lon),Number(settlement.lat)];
+if(!coords.every(Number.isFinite))continue;
+const distance=dist([pile.coordinates[0],pile.coordinates[1]],coords);
+if(distance<nearestDistance){nearestDistance=distance;nearest=settlement;}
+}
+if(nearest&&nearestDistance<=5000)return "poblíž "+nearest.name;
+}
+return "v okolí";
+}
+function pileTargetName(pile){return (pile.type==="electrical"?"Hromada elektrošrotu":"Hromada železného šrotu")+" · "+pileAreaLabel(pile);}
+function vehiclePopupHtml(vehicle){const trip=readTrip(vehicle),load=trip&&trip.load||{iron:0,electrical:0},total=(Number(load.iron)||0)+(Number(load.electrical)||0),capacity=vehicleCapacity(vehicle),phase=trip&&trip.phase==="returning"?"Na základnu":trip&&trip.phase==="loading"?"Pro šrot":"Na základně",target=trip&&trip.targetName?"<br>Cíl: <b>"+escapePopupText(trip.targetName)+"</b>":"",focus=vehicle.scrapFocus||"all",action=trip&&trip.phase!=="returning"?'<button type="button" onclick="window.WorldScrap.sendHome(\''+vehicle.id+'\')" style="margin-top:9px;padding:8px 11px;border:0;border-radius:7px;background:#1769aa;color:#fff;font-weight:700">🏠 Poslat na základnu</button>':"<small>Čeká na další svozový cyklus.</small>",selector='<label style="display:block;margin-top:10px;font-size:12px;font-weight:700">Zaměření svozu</label><select aria-label="Zaměření svozu" onchange="window.WorldScrap.setVehicleFocus(\''+vehicle.id+'\',this.value)" style="width:100%;margin-top:4px;padding:8px;border:1px solid #cbd5df;border-radius:7px;background:#fff"><option value="all"'+(focus==="all"?" selected":"")+' >Všechen šrot</option><option value="iron"'+(focus==="iron"?" selected":"")+' >Pouze železný šrot</option><option value="electrical"'+(focus==="electrical"?" selected":"")+' >Pouze elektrošrot</option></select>';return "<div style='min-width:190px'><b>"+vehicleEmoji(vehicle)+" "+vehicle.name+"</b><br>Stav: <b>"+phase+"</b>"+target+"<br>Naloženo: <b>"+total.toFixed(1)+" / "+capacity+" kg</b><br>🔩 Železný šrot: "+(Number(load.iron)||0).toFixed(1)+" kg<br>🔌 Elektrošrot: "+(Number(load.electrical)||0).toFixed(1)+" kg"+(trip&&trip.returnRequested?"<br><small>⏳ Návrat byl vyžádán…</small>":"")+"<br>"+selector+"<br>"+action+"</div>";}
 function renderVehicle(point,vehicle){const id=vehicle&&vehicle.id||"scrap-multicar";const ico=L.divIcon({className:"scrap-collection-vehicle",html:'<div style="position:relative;font-size:29px;line-height:32px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">'+vehicleEmoji(vehicle)+'<span style="position:absolute;right:-7px;top:-7px;font-size:13px;background:#fff;border-radius:50%;line-height:16px;width:16px;height:16px;text-align:center;text-shadow:none">♻️</span></div>',iconSize:[42,40],iconAnchor:[21,20]});let marker=vehicleMarkers.get(id);if(!marker){marker=L.marker([point[1],point[0]],{icon:ico,interactive:true,zIndexOffset:1100}).addTo(mapRef);marker.bindPopup(()=>vehiclePopupHtml(vehicle),{closeButton:true,autoPan:true});vehicleMarkers.set(id,marker);}else{marker.setLatLng([point[1],point[0]]);}}
 function tripKey(vehicle){return "worldScrapTrip:"+vehicle.id;}
 function readTrip(vehicle){try{return JSON.parse(localStorage.getItem(tripKey(vehicle))||"null");}catch(_){return null;}}
