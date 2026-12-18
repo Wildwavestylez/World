@@ -1179,7 +1179,13 @@ function renderGaragePanel() {
     if (deployButton) deployButton.style.display = "none";
     const list = document.getElementById("liazFleetList");
     if (list) list.innerHTML = vehicles.filter(v => v.type === "multicar" || v.type === "liaz" || v.type === "finisher" || v.type === "modern-finisher").map(v => {
-        undefined
+        const isFinisher = v.type === "finisher" || v.type === "modern-finisher";
+        const isModernFinisher = v.type === "modern-finisher";
+        const isMulticar = v.type === "multicar";
+        const sale = isModernFinisher ? 100000 : 5000;
+        const toggleFunction = v.type === "liaz" ? "toggleLiazDeployment" : isModernFinisher ? "toggleModernFinisherDeployment" : "toggleFinisherDeployment";
+        const deployAction = isMulticar ? "" : '<button type="button" data-vehicle-id="' + v.id + '" onclick="' + toggleFunction + '(this.dataset.vehicleId)" style="padding:6px 9px;border:0;border-radius:7px;background:#245b8f;color:white">' + (v.status === "deployed" ? "Zaparkovat" : "Nasadit") + '</button>';
+        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:7px;background:#fff;border:1px solid #e0e5ea;border-radius:8px"><span>' + (isMulticar ? "🚚 " : isFinisher ? (isModernFinisher ? "🚜⚙️ " : "🚜 ") : "🚛 ") + v.name + ' · ' + (v.status === "deployed" ? "v terénu" : "v garáži") + '</span>' + deployAction + '<button type="button" data-vehicle-id="' + v.id + '" onclick="sellGarageVehicle(this.dataset.vehicleId)" style="padding:6px 9px;border:0;border-radius:7px;background:#a83232;color:white">Prodat · ' + sale.toLocaleString("cs-CZ") + ' Kč</button></div>';
     }).join("");
     const status = document.getElementById("liazStatus");
     if (status) status.textContent = "🚛 LIAZ: " + vehicles.filter(v => v.type === "liaz").length + " kusů ve vozovém parku.";
