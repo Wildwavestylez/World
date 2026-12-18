@@ -1224,7 +1224,12 @@ function sellGarageVehicle(id) {
         finisher: "finisherVehicles",
         "modern-finisher": "modernFinisherVehicles"
     };
-    if (vehicle.type === "multicar" && vehicle.id === "vehicle-multicar-1") baseState.legacyMulticarSold = true;
+    if (vehicle.type === "multicar" && vehicle.id === "vehicle-multicar-1") {
+        baseState.legacyMulticarSold = true;
+        if (window.WorldRoads && typeof window.WorldRoads.stopMulticarAutomation === "function") {
+            window.WorldRoads.stopMulticarAutomation();
+        }
+    }
     const collection = collections[vehicle.type];
     if (collection && Array.isArray(baseState[collection])) {
         baseState[collection] = baseState[collection].filter(item => item.id !== id);
