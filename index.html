@@ -1174,8 +1174,8 @@ function renderGaragePanel() {
     if (list) list.innerHTML = vehicles.filter(v => v.type === "liaz" || v.type === "finisher" || v.type === "modern-finisher").map(v => {
         const isFinisher = v.type === "finisher" || v.type === "modern-finisher";
         const isModernFinisher = v.type === "modern-finisher";
-        const toggle = isModernFinisher ? "toggleModernFinisherDeployment" : isFinisher ? "toggleFinisherDeployment" : "toggleLiazDeployment";
-        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:7px;background:#fff;border:1px solid #e0e5ea;border-radius:8px"><span>' + (isFinisher ? (isModernFinisher ? "🚜⚙️ " : "🚜 ") : "🚛 ") + v.name + ' · ' + (v.status === "deployed" ? "v terénu" : "v garáži") + '</span><button type="button" onclick="' + toggle + "(\\'" + v.id + "\\')" + '" style="padding:6px 9px;border:0;border-radius:7px;background:#245b8f;color:white">' + (v.status === "deployed" ? "Zaparkovat" : "Nasadit") + '</button><button type="button" data-vehicle-id="' + v.id + '" onclick="sellGarageVehicle(this.dataset.vehicleId)" style="padding:6px 9px;border:0;border-radius:7px;background:#a83232;color:white">Prodat · ' + sale.toLocaleString("cs-CZ") + ' Kč</button></div>';
+        const sale = isModernFinisher ? 100000 : 5000;
+        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:7px;background:#fff;border:1px solid #e0e5ea;border-radius:8px"><span>' + (isFinisher ? (isModernFinisher ? "🚜⚙️ " : "🚜 ") : "🚛 ") + v.name + ' · ' + (v.status === "deployed" ? "v terénu" : "v garáži") + '</span><button type="button" data-vehicle-id="' + v.id + '" onclick="' + toggle + '(this.dataset.vehicleId)" style="padding:6px 9px;border:0;border-radius:7px;background:#245b8f;color:white">' + (v.status === "deployed" ? "Zaparkovat" : "Nasadit") + '</button><button type="button" data-vehicle-id="' + v.id + '" onclick="sellGarageVehicle(this.dataset.vehicleId)" style="padding:6px 9px;border:0;border-radius:7px;background:#a83232;color:white">Prodat · ' + sale.toLocaleString("cs-CZ") + ' Kč</button></div>';
     }).join("");
     const status = document.getElementById("liazStatus");
     if (status) status.textContent = "🚛 LIAZ: " + vehicles.filter(v => v.type === "liaz").length + " kusů ve vozovém parku.";
@@ -1201,6 +1201,33 @@ function buyLiaz() {
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState();
     renderGaragePanel();
+}
+function sellGarageVehicle(id) {
+    if (!baseState || !id) return;
+    syncWorldFleetState();
+    const vehicle = worldFleetState.vehicles.find(v => v.id === id && v.garageId === baseState.garageId);
+    if (!vehicle) { alert("Vozidlo už v garáži není."); return; }
+    const refund = vehicle.type === "modern-finisher" ? 100000 : 5000;
+    if (!confirm("Prodat " + vehicle.name + " za " + refund.toLocaleString("cs-CZ") + " Kč?")) return;
+    const collections = {
+        liaz: "liazVehicles",
+        finisher: "finisherVehicles",
+        "modern-finisher": "modernFinisherVehicles"
+    };
+    const collection = collections[vehicle.type];
+    if (collection && Array.isArray(baseState[collection])) {
+        baseState[collection] = baseState[collection].filter(item => item.id !== id);
+    }
+    if (vehicle.type === "liaz") baseState.liazOwned = baseState.liazVehicles.length > 0;
+    if (vehicle.type === "liaz") baseState.liazDeployed = baseState.liazVehicles.some(item => item.deployed);
+    worldFleetState.vehicles = worldFleetState.vehicles.filter(item => item.id !== id);
+    walletBalance += refund;
+    saveWallet();
+    localStorage.setItem("worldBaseState", JSON.stringify(baseState));
+    localStorage.setItem("worldFleetState", JSON.stringify(worldFleetState));
+    syncWorldFleetState();
+    renderGaragePanel();
+    renderWallet();
 }
 function toggleLiazDeployment(id) {
     const vehicle = baseState && baseState.liazVehicles.find(v => v.id === id);
