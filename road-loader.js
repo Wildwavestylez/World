@@ -678,26 +678,10 @@
 
 
     function findNearestOrangeJob(startNode, directionOrigin = null, preferredBearing = null) {
-        const distances = new Map([[startNode.key, 0]]);
-        const previous = new Map();
-        const pending = new Set([startNode.key]);
-        while (pending.size) {
-            let current = null, bestDistance = Infinity;
-            for (const key of pending) {
-                const value = distances.get(key);
-                if (value < bestDistance) { bestDistance = value; current = key; }
-            }
-            if (current === null) break;
-            pending.delete(current);
-            for (const edge of roadGraph.get(current).edges) {
-                const candidate = bestDistance + edge.length;
-                if (candidate < (distances.get(edge.to) ?? Infinity)) {
-                    distances.set(edge.to, candidate);
-                    previous.set(edge.to, current);
-                    pending.add(edge.to);
-                }
-            }
-        }
+        // Use the shared heap-based Dijkstra implementation; the old Set-based
+        // version scanned every pending node on each iteration and became very
+        // expensive on large road graphs.
+        const { distances, previous } = dijkstra(startNode.key);
 
         let best = null;
         for (const segment of segmentObjects.values()) {
@@ -708,10 +692,11 @@
                 if (distance === undefined) continue;
                 let score = distance;
                 if (directionOrigin && preferredBearing !== null) {
-                    const bearing = bearingDegrees(directionOrigin, roadGraph.get(key).point);
+                    const node = roadGraph.get(key);
+                    if (!node) continue;
+                    const bearing = bearingDegrees(directionOrigin, node.point);
                     const angle = angularDifference(bearing, preferredBearing);
-                    // Soft directional preference: separate fleets when possible,
-                    // but keep reachable roads eligible if the preferred sector is empty.
+                    // Soft directional preference: keep all reachable roads eligible.
                     score += 3000 * (angle / 180);
                 }
                 if (best && score >= best.score) continue;
