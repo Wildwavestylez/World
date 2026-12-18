@@ -1153,6 +1153,12 @@
     }
 
     window.WorldRoads = {
+        onTerritoryExpanded() {
+            // Newly owned area can overlap already-cached OSM tiles. Re-check cached ways
+            // against the expanded polygon so roads inside those tiles become visible.
+            redrawRoads(allWays.values());
+            scanPolygon();
+        },
         stopMulticarAutomation() {
             if (baseState) baseState.legacyMulticarSold = true;
             if (vehicleTimer) clearInterval(vehicleTimer);
