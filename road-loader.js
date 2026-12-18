@@ -1092,7 +1092,13 @@
                         newlyAddedWays.push(record);
                     }
                     totalWays = allWays.size;
-                    if (newlyAddedWays.length) redrawRoads(newlyAddedWays);
+                    if (newlyAddedWays.length) {
+                        redrawRoads(newlyAddedWays);
+                        // Spawn scrap only beside newly fetched OSM ways from territory growth.
+                        if (window.WorldScrap && typeof window.WorldScrap.onNewRoadWays === "function") {
+                            window.WorldScrap.onNewRoadWays(newlyAddedWays.map(way => String(way.id)));
+                        }
+                    }
                     if (!vehicleBusy && baseState) maintenanceCycle();
                     updateStatus("Silnice: " + totalWays.toLocaleString("cs-CZ") +
                         " unikátních silnic, " + totalSegments.toLocaleString("cs-CZ") +
