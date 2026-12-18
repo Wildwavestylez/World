@@ -75,28 +75,21 @@ function nearestPile(from,excluded,focus){
 const origin=[from[1],from[0]];
 // Keep collection local: don't send a tractor across the whole territory
 // just because the next pile happens to be the only reachable one.
-const LOCAL_RADIUS_M=8000, ROUTE_CANDIDATE_LIMIT=24;
 const candidates=[];
 for(const x of records.values()){
 if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id))continue;
 if(focus==="iron"&&x.type!=="iron")continue;
 if(focus==="electrical"&&x.type!=="electrical")continue;
 const direct=dist(origin,[x.coordinates[0],x.coordinates[1]]);
-if(direct>LOCAL_RADIUS_M)continue;
 candidates.push({pile:x,direct});
 }
 candidates.sort((a,b)=>a.direct-b.direct);
-// Compare actual road distance among a bounded set of nearby piles.
-// This avoids both map-wide route searches and choosing a far-away target.
-let best=null;
-for(const c of candidates.slice(0,ROUTE_CANDIDATE_LIMIT)){
+// Try nearest piles first; if a road route exists, take the first reachable one.
+for(const c of candidates){
 const x=c.pile,route=window.WorldRoads.getRoute(origin,[x.coordinates[1],x.coordinates[0]]);
-if(!route)continue;
-const roadDistance=Number(route.distanceM);
-const score=Number.isFinite(roadDistance)&&roadDistance>0?roadDistance:c.direct;
-if(!best||score<best.score)best={pile:x,route,score};
+if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2)return {pile:x,route};
 }
-return best?{pile:best.pile,route:best.route}:null;
+return null;
 }
 async function collectWithVehicle(vehicle,base){
 const capacity=vehicleCapacity(vehicle);let trip=readTrip(vehicle);
