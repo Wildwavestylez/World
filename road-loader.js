@@ -597,9 +597,11 @@
         return (profile[condition] || profile.red) / 3.6;
     }
     async function animateVehicleAlong(path) {
+        if (baseState?.legacyMulticarSold) return;
         const coords = path.coordinates;
         if (!coords || coords.length < 2) return;
         for (let i = 1; i < coords.length; i++) {
+            if (baseState?.legacyMulticarSold) return;
             const a = coords[i - 1], b = coords[i];
             const length = haversine(a, b);
             const fromKey = path.keys?.[i - 1] ?? graphNodeKey(a);
@@ -609,6 +611,7 @@
             const started = performance.now();
             await new Promise(resolve => {
                 function frame(now) {
+                    if (baseState?.legacyMulticarSold) { resolve(); return; }
                     const t = Math.min(1, (now - started) / duration);
                     const point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
                     renderVehicleMarker(point, b);
@@ -745,7 +748,7 @@
     }
 
     async function maintenanceCycle() {
-        if (vehicleBusy || !baseState || !Array.isArray(baseState.coordinates) || roadGraph.size === 0) return;
+        if (vehicleBusy || !baseState || baseState.legacyMulticarSold || !Array.isArray(baseState.coordinates) || roadGraph.size === 0) return;
         vehicleBusy = true;
         let claimedId = null;
         try {
@@ -797,6 +800,12 @@
     }
 
     function startMaintenanceAutomation() {
+        if (baseState?.legacyMulticarSold) {
+            if (vehicleTimer) clearInterval(vehicleTimer);
+            vehicleTimer = null;
+            if (vehicleMarker) { map.removeLayer(vehicleMarker); vehicleMarker = null; }
+            return;
+        }
         if (vehicleTimer) clearInterval(vehicleTimer);
         if (!vehiclePosition) vehiclePosition = readSavedVehiclePosition("vehicle-multicar-1");
         if (vehiclePosition) renderVehicleMarker([vehiclePosition[1], vehiclePosition[0]]);
