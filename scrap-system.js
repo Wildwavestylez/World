@@ -47,7 +47,7 @@ try{
 let load={iron:0,electrical:0},total=0,position=[base.coordinates[1],base.coordinates[0]],excluded=new Set();
 if(trip){
 trip.load=trip.load||{iron:0,electrical:0};load={iron:Number(trip.load.iron)||0,electrical:Number(trip.load.electrical)||0};total=Number(trip.total)||load.iron+load.electrical;position=Array.isArray(trip.position)?trip.position:[base.coordinates[1],base.coordinates[0]];
-if(trip.phase==="returning"){
+if(trip.phase==="returning"||trip.returnRequested){trip.phase="returning";trip.returnRequested=false;
 const home=window.WorldRoads.getRoute([position[1],position[0]],base.coordinates);
 if(!home){status(vehicle.name+": uložený náklad zůstává ve vozidle; návratová cesta zatím není dostupná.");return;}
 trip.targetName="Základna";saveTrip(vehicle,trip);status(vehicle.name+" pokračuje v uloženém návratu na základnu…");
