@@ -277,7 +277,7 @@ function syncWorldFleetState() {
     garage.coordinates = baseState.coordinates;
     garage.level = baseState.garageLevel || 1;
     garage.capacity = baseState.garageCapacity || 1;
-    if (!worldFleetState.vehicles.some(item => item.id === "vehicle-multicar-1")) {
+    if (!baseState.legacyMulticarSold && !worldFleetState.vehicles.some(item => item.id === "vehicle-multicar-1")) {
         worldFleetState.vehicles.push({ id: "vehicle-multicar-1", type: "multicar", name: "Multicara", garageId, status: "deployed", legacyAutomation: true, createdAt: baseState.createdAt || Date.now() });
     }
     baseState.liazVehicles.forEach((vehicle, index) => {
@@ -1178,12 +1178,8 @@ function renderGaragePanel() {
     }
     if (deployButton) deployButton.style.display = "none";
     const list = document.getElementById("liazFleetList");
-    if (list) list.innerHTML = vehicles.filter(v => v.type === "liaz" || v.type === "finisher" || v.type === "modern-finisher").map(v => {
-        const isFinisher = v.type === "finisher" || v.type === "modern-finisher";
-        const isModernFinisher = v.type === "modern-finisher";
-        const sale = isModernFinisher ? 100000 : 5000;
-        const toggleFunction = v.type === "liaz" ? "toggleLiazDeployment" : isModernFinisher ? "toggleModernFinisherDeployment" : "toggleFinisherDeployment";
-        return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:7px;background:#fff;border:1px solid #e0e5ea;border-radius:8px"><span>' + (isFinisher ? (isModernFinisher ? "🚜⚙️ " : "🚜 ") : "🚛 ") + v.name + ' · ' + (v.status === "deployed" ? "v terénu" : "v garáži") + '</span><button type="button" data-vehicle-id="' + v.id + '" onclick="' + toggleFunction + '(this.dataset.vehicleId)" style="padding:6px 9px;border:0;border-radius:7px;background:#245b8f;color:white">' + (v.status === "deployed" ? "Zaparkovat" : "Nasadit") + '</button><button type="button" data-vehicle-id="' + v.id + '" onclick="sellGarageVehicle(this.dataset.vehicleId)" style="padding:6px 9px;border:0;border-radius:7px;background:#a83232;color:white">Prodat · ' + sale.toLocaleString("cs-CZ") + ' Kč</button></div>';
+    if (list) list.innerHTML = vehicles.filter(v => v.type === "multicar" || v.type === "liaz" || v.type === "finisher" || v.type === "modern-finisher").map(v => {
+        undefined
     }).join("");
     const status = document.getElementById("liazStatus");
     if (status) status.textContent = "🚛 LIAZ: " + vehicles.filter(v => v.type === "liaz").length + " kusů ve vozovém parku.";
@@ -1222,6 +1218,7 @@ function sellGarageVehicle(id) {
         finisher: "finisherVehicles",
         "modern-finisher": "modernFinisherVehicles"
     };
+    if (vehicle.type === "multicar" && vehicle.id === "vehicle-multicar-1") baseState.legacyMulticarSold = true;
     const collection = collections[vehicle.type];
     if (collection && Array.isArray(baseState[collection])) {
         baseState[collection] = baseState[collection].filter(item => item.id !== id);
