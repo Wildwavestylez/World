@@ -478,41 +478,78 @@
         return { ...path, coordinates: [...path.coordinates, point], keys: [...(path.keys || []), null] };
     }
 
-    function shortestPath(startKey, endKey) {
-        if (!roadGraph.has(startKey) || !roadGraph.has(endKey)) return null;
+    // Binary min-heap priority queue for Dijkstra; lazy duplicate entries are skipped
+    // when a popped distance is no longer the current best.
+    function heapPush(heap, item) {
+        let i = heap.length;
+        heap.push(item);
+        while (i > 0) {
+            const parent = (i - 1) >> 1;
+            if (heap[parent].distance <= item.distance) break;
+            heap[i] = heap[parent];
+            i = parent;
+        }
+        heap[i] = item;
+    }
+
+    function heapPop(heap) {
+        if (!heap.length) return null;
+        const root = heap[0];
+        const last = heap.pop();
+        if (heap.length) {
+            let i = 0;
+            while (true) {
+                const left = i * 2 + 1, right = left + 1;
+                if (left >= heap.length) break;
+                let child = left;
+                if (right < heap.length && heap[right].distance < heap[left].distance) child = right;
+                if (heap[child].distance >= last.distance) break;
+                heap[i] = heap[child];
+                i = child;
+            }
+            heap[i] = last;
+        }
+        return root;
+    }
+
+    function dijkstra(startKey, endKey = null) {
+        if (!roadGraph.has(startKey)) return { distances: new Map(), previous: new Map() };
         const distances = new Map([[startKey, 0]]);
         const previous = new Map();
-        const pending = new Set([startKey]);
-        while (pending.size) {
-            let current = null, best = Infinity;
-            for (const key of pending) {
-                const value = distances.get(key);
-                if (value < best) { best = value; current = key; }
-            }
-            if (current === null) break;
-            pending.delete(current);
-            if (current === endKey) break;
-            const node = roadGraph.get(current);
+        const pending = [];
+        heapPush(pending, { key: startKey, distance: 0 });
+        while (pending.length) {
+            const current = heapPop(pending);
+            if (current.distance !== distances.get(current.key)) continue;
+            if (endKey !== null && current.key === endKey) break;
+            const node = roadGraph.get(current.key);
+            if (!node) continue;
             for (const edge of node.edges) {
-                const candidate = best + edge.length;
+                const candidate = current.distance + edge.length;
                 if (candidate < (distances.get(edge.to) ?? Infinity)) {
                     distances.set(edge.to, candidate);
-                    previous.set(edge.to, current);
-                    pending.add(edge.to);
+                    previous.set(edge.to, current.key);
+                    heapPush(pending, { key: edge.to, distance: candidate });
                 }
             }
         }
-        if (!distances.has(endKey)) return null;
+        return { distances, previous };
+    }
+
+    function shortestPath(startKey, endKey) {
+        if (!roadGraph.has(startKey) || !roadGraph.has(endKey)) return null;
+        const result = dijkstra(startKey, endKey);
+        if (!result.distances.has(endKey)) return null;
         const keys = [];
         let cursor = endKey;
         while (cursor) {
             keys.push(cursor);
             if (cursor === startKey) break;
-            cursor = previous.get(cursor);
+            cursor = result.previous.get(cursor);
         }
         if (keys[keys.length - 1] !== startKey) return null;
         keys.reverse();
-        return { keys, distance: distances.get(endKey), coordinates: keys.map(key => roadGraph.get(key).point) };
+        return { keys, distance: result.distances.get(endKey), coordinates: keys.map(key => roadGraph.get(key).point) };
     }
 
     function nearestNodeForSegment(segment, startNode) {
@@ -601,26 +638,7 @@
     }
 
     function findNearestRedJob(startNode, directionOrigin = null, preferredBearing = null) {
-        const distances = new Map([[startNode.key, 0]]);
-        const previous = new Map();
-        const pending = new Set([startNode.key]);
-        while (pending.size) {
-            let current = null, bestDistance = Infinity;
-            for (const key of pending) {
-                const value = distances.get(key);
-                if (value < bestDistance) { bestDistance = value; current = key; }
-            }
-            if (current === null) break;
-            pending.delete(current);
-            for (const edge of roadGraph.get(current).edges) {
-                const candidate = bestDistance + edge.length;
-                if (candidate < (distances.get(edge.to) ?? Infinity)) {
-                    distances.set(edge.to, candidate);
-                    previous.set(edge.to, current);
-                    pending.add(edge.to);
-                }
-            }
-        }
+        const { distances, previous } = dijkstra(startNode.key);
 
         let best = null;
         for (const segment of segmentObjects.values()) {
