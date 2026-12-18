@@ -229,10 +229,9 @@
     <!-- Mobilní diagnostická konzole Eruda (chyby JS přímo v telefonu) -->
     <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
     <script>
-        if (new URLSearchParams(location.search).get("debug") === "1") {
-            eruda.init();
-            console.info("World debug konzole aktivní. Otevři zelenou ikonu Eruda a záložku Console.");
-        }
+        // Stejně jako ve Station: plovoucí ikonka Eruda přímo ve hře.
+        eruda.init();
+        console.info("World debug konzole aktivní. Otevři ikonku Eruda a záložku Console.");
     </script>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
