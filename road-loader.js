@@ -370,39 +370,70 @@
         segmentStates.set(id, condition);
     }
 
-    function redrawRoads() {
-        roadLayer.clearLayers();
-        segmentLayerById.clear();
-        segmentObjects.clear();
-        if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
-        const seen = new Set();
-        let count = 0;
-        for (const way of allWays.values()) {
-            for (const segment of splitWay(way)) {
-                if (seen.has(segment.id) || !segmentInsidePolygon(segment, polygonPoints)) continue;
-                seen.add(segment.id);
-                segmentObjects.set(segment.id, segment);
-                const condition = segmentStates.get(segment.id) || "red";
-                const colors = { red: "#e53935", orange: "#f39c12", green: "#2e9d50" };
-                L.polyline(segment.coordinates.map(p => [p[1], p[0]]), {
-                    color: colors[condition] || colors.red, weight: 4,
-                    opacity: 0.92, lineCap: "round", lineJoin: "round", interactive: false
-                }).addTo(roadLayer);
-                count++;
-            }
+    const splitWaysCache = new Map();
+
+    function addSegmentToGraph(segment) {
+        const coords = segment.coordinates || [];
+        for (let i = 1; i < coords.length; i++) {
+            const a = coords[i - 1], b = coords[i];
+            const ka = graphNodeKey(a), kb = graphNodeKey(b);
+            if (ka === kb) continue;
+            if (!roadGraph.has(ka)) roadGraph.set(ka, { key: ka, point: a, edges: [] });
+            if (!roadGraph.has(kb)) roadGraph.set(kb, { key: kb, point: b, edges: [] });
+            const na = roadGraph.get(ka), nb = roadGraph.get(kb);
+            // Each OSM segment is inserted only once, so duplicate graph edges are avoided.
+            na.edges.push({ to: kb, length: haversine(a, b), segmentId: segment.id });
+            nb.edges.push({ to: ka, length: haversine(a, b), segmentId: segment.id });
         }
-        totalSegments = count;
-        rebuildRoadGraph();
-        if (window.WorldScrap) window.WorldScrap.refresh();
-        if (typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
     }
 
+    function drawSegment(segment) {
+        const condition = segmentStates.get(segment.id) || "red";
+        const colors = { red: "#e53935", orange: "#f39c12", green: "#2e9d50" };
+        const layer = L.polyline(segment.coordinates.map(p => [p[1], p[0]]), {
+            color: colors[condition] || colors.red, weight: 4,
+            opacity: 0.92, lineCap: "round", lineJoin: "round", interactive: false
+        }).addTo(roadLayer);
+        segmentLayerById.set(segment.id, layer);
+    }
+
+    function redrawRoads() {
+        if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
+        let added = 0;
+        for (const way of allWays.values()) {
+            let segments = splitWaysCache.get(String(way.id));
+            if (!segments) {
+                segments = splitWay(way);
+                splitWaysCache.set(String(way.id), segments);
+            }
+            for (const segment of segments) {
+                if (!segmentInsidePolygon(segment, polygonPoints)) continue;
+                if (segmentObjects.has(segment.id)) {
+                    // Existing segments remain in place; only refresh their color if their state changed.
+                    const layer = segmentLayerById.get(segment.id);
+                    if (layer) {
+                        const colors = { red: "#e53935", orange: "#f39c12", green: "#2e9d50" };
+                        layer.setStyle({ color: colors[segmentStates.get(segment.id) || "red"] || colors.red });
+                    }
+                    continue;
+                }
+                segmentObjects.set(segment.id, segment);
+                addSegmentToGraph(segment);
+                drawSegment(segment);
+                added++;
+            }
+        }
+        totalSegments = segmentObjects.size;
+        if (added && window.WorldScrap) window.WorldScrap.refresh();
+        if (typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
+    }
 
     function graphNodeKey(point) {
         return Number(point[0]).toFixed(6) + "," + Number(point[1]).toFixed(6);
     }
 
     function rebuildRoadGraph() {
+        // Retained for compatibility/debugging only. Normal map growth uses addSegmentToGraph().
         const graph = new Map();
         const ensure = (key, point) => {
             if (!graph.has(key)) graph.set(key, { key, point, edges: [] });
