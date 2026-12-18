@@ -397,10 +397,12 @@
         segmentLayerById.set(segment.id, layer);
     }
 
-    function redrawRoads() {
+    function redrawRoads(waysToProcess = null) {
         if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
         let added = 0;
-        for (const way of allWays.values()) {
+        // Full cache scan is reserved for startup restore. Runtime updates process only newly fetched ways.
+        const ways = waysToProcess === null ? allWays.values() : waysToProcess;
+        for (const way of ways) {
             let segments = splitWaysCache.get(String(way.id));
             if (!segments) {
                 segments = splitWay(way);
@@ -786,7 +788,6 @@
             updateVehiclePanel("opravuje silnici", "Provizorní oprava úseku " + Math.round(job.segment.lengthM) + " m · " + cost.toFixed(2) + " Kč.");
             await new Promise(resolve => setTimeout(resolve, REPAIR_DURATION_MS));
             await saveSegmentState(job.segment.id, "orange");
-            redrawRoads();
             vehiclePosition = [job.target.point[1], job.target.point[0]];
             updateVehiclePanel("hotovo", "Úsek byl změněn na oranžový. Hledám další práci.");
         } catch (error) {
@@ -992,7 +993,7 @@
             const wallet=typeof window.getWorldWalletBalance==="function"?window.getWorldWalletBalance():0;
             if(wallet+1e-8<cost||typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(cost)){console.info("Finišer čeká na finance; potřebuje "+cost+" Kč.");return;}
             await new Promise(resolve=>setTimeout(resolve,FINISHER_WORK_DURATION_MS));
-            await saveSegmentState(job.segment.id,"green");redrawRoads();
+            await saveSegmentState(job.segment.id,"green");
         }catch(error){console.warn("Práce finišeru "+vehicleId+" selhala:",error);}
         finally{if(claimedId)claimedSegments.delete(claimedId);finisherBusy.delete(vehicleId);}
     }
@@ -1073,15 +1074,20 @@
                     await saveTileAndWays(tile.id, ways);
                     cachedTiles.add(tile.id);
                     retryAtByTile.delete(tile.id);
+                    const newlyAddedWays = [];
                     for (const way of ways) {
-                        allWays.set(String(way.id), {
-                            id: String(way.id),
+                        const id = String(way.id);
+                        if (allWays.has(id)) continue;
+                        const record = {
+                            id,
                             highway: way.tags.highway,
                             coordinates: way.geometry.map(p => [Number(p.lon), Number(p.lat)])
-                        });
+                        };
+                        allWays.set(id, record);
+                        newlyAddedWays.push(record);
                     }
                     totalWays = allWays.size;
-                    redrawRoads();
+                    if (newlyAddedWays.length) redrawRoads(newlyAddedWays);
                     if (!vehicleBusy && baseState) maintenanceCycle();
                     updateStatus("Silnice: " + totalWays.toLocaleString("cs-CZ") +
                         " unikátních silnic, " + totalSegments.toLocaleString("cs-CZ") +
@@ -1119,12 +1125,9 @@
                 !queuedTiles.some(item => item.id === tile.id) &&
                 now >= (retryAtByTile.get(tile.id) || 0));
             fresh.slice(0, MAX_NEW_TILES_PER_SCAN).forEach(tile => queuedTiles.push(tile));
-            const signature = polygonPoints.map(p => Number(p[0]).toFixed(5) + "," +
+            // Territory growth discovers new tiles; existing road ways are not rescanned on every polygon change.
+            lastPolygonSignature = polygonPoints.map(p => Number(p[0]).toFixed(5) + "," +
                 Number(p[1]).toFixed(5)).join("|");
-            if (signature !== lastPolygonSignature) {
-                lastPolygonSignature = signature;
-                redrawRoads();
-            }
             if (fresh.length) {
                 updateStatus("Silnice: " + totalWays.toLocaleString("cs-CZ") +
                     " unikátních silnic; čeká " + queuedTiles.length +
