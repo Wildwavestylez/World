@@ -825,6 +825,10 @@
         let marker = liazMarkers.get(vehicleId);
         if (!marker) {
             marker = L.marker([point[1], point[0]], { icon, interactive: false, zIndexOffset: 1001 }).addTo(map);
+            // Vehicle icons are visual-only. Prevent taps on their DOM element
+            // from bubbling into map click handlers (e.g. base placement).
+            const element = marker.getElement();
+            if (element && L.DomEvent) L.DomEvent.disableClickPropagation(element);
             liazMarkers.set(vehicleId, marker);
         } else marker.setLatLng([point[1], point[0]]);
     }
