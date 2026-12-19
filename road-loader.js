@@ -1168,22 +1168,12 @@
         },
         getSegments() { return Array.from(segmentObjects.values()).map(segment => ({ id: segment.id, highway: segment.highway, coordinates: segment.coordinates.map(point => point.slice()), lengthM: segment.lengthM, condition: segmentStates.get(segment.id) || "red" })); },
         getRoute(from, to) {
+            const start = nearestGraphNode(from), end = nearestGraphNode(to);
+            if (!start || !end) return null;
+            const path = shortestPath(start.node.key, end.node.key);
+            if (!path || !path.coordinates.length) return null;
             const origin = [from[1], from[0]];
             const destination = [to[1], to[0]];
-            const start = nearestGraphNode(from), end = nearestGraphNode(to);
-            const path = start && end ? shortestPath(start.node.key, end.node.key) : null;
-            // Pokud silnice ještě nejsou načtené nebo mezi nejbližšími uzly
-            // není průjezdná síť, vozidlo jede terénem přímo k cíli.
-            // Null klíče zajistí TERRAIN_SPEED_MPS stejně jako off-road
-            // napojovací úseky u běžných tras.
-            if (!path || !path.coordinates.length) {
-                const distanceM = haversine(origin, destination);
-                return {
-                    coordinates: [origin, destination],
-                    keys: [null, null],
-                    distanceM
-                };
-            }
             const coordinates = [origin];
             const keys = [null];
             path.keys.forEach((key, index) => {
