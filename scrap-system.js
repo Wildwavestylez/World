@@ -71,31 +71,23 @@ function saveTrip(vehicle,trip){localStorage.setItem(tripKey(vehicle),JSON.strin
 function clearTrip(vehicle){localStorage.removeItem(tripKey(vehicle));}
 async function animate(route,vehicle,trip){const coords=route&&route.coordinates;if(!coords||coords.length<2)return false;let lastSave=0;for(let i=1;i<coords.length;i++){const a=coords[i-1],b=coords[i],fromKey=route.keys?.[i-1],toKey=route.keys?.[i];const speedProfile=vehicle.type==="scrap-small-tractor"?"smalltractor":vehicle.type==="scrap-large-tractor"?"largetractor":"multicar";let speed=window.WorldRoads.getVehicleSpeed(speedProfile,fromKey,toKey);if(!Number.isFinite(speed)||speed<=0)speed=(speedProfile==="smalltractor"?20:speedProfile==="largetractor"?20:12)/3.6;const duration=Math.max(180,dist(a,b)/speed*1000),start=performance.now();const completed=await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-start)/duration),point=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];renderVehicle(point,vehicle);trip.position=point;if(now-lastSave>=1000){saveTrip(vehicle,trip);lastSave=now;}if(trip.returnRequested){saveTrip(vehicle,trip);resolve(false);return;}if(t<1)requestAnimationFrame(frame);else{trip.position=[b[0],b[1]];saveTrip(vehicle,trip);resolve(true);}}requestAnimationFrame(frame);});if(!completed)return false;}return true;}
 function warehouseDeposit(load,tripId){let w;try{w=JSON.parse(localStorage.getItem(WAREHOUSE_KEY)||"null")||{};}catch(_){w={};}w=Object.assign({version:1,ironScrapKg:0,electricalScrapKg:0,transformerParts:0,powerLineParts:0},w);w.ironScrapKg=Number(w.ironScrapKg)||0;w.electricalScrapKg=Number(w.electricalScrapKg)||0;w.scrapDeliveredTrips=Array.isArray(w.scrapDeliveredTrips)?w.scrapDeliveredTrips:[];if(tripId&&w.scrapDeliveredTrips.includes(tripId))return false;w.ironScrapKg+=Number(load.iron)||0;w.electricalScrapKg+=Number(load.electrical)||0;if(tripId){w.scrapDeliveredTrips.push(tripId);if(w.scrapDeliveredTrips.length>100)w.scrapDeliveredTrips=w.scrapDeliveredTrips.slice(-100);}localStorage.setItem(WAREHOUSE_KEY,JSON.stringify(w));return true;}
-function claimedPileIds(vehicleId){
-const claimed=new Set();
-for(const other of scrapVehicles()){
-if(other.id===vehicleId)continue;
-const saved=readTrip(other);
-if(saved&&saved.targetId&&saved.phase!=="returning"&&!saved.returnRequested)claimed.add(saved.targetId);
-}
-return claimed;
-}
-function nearestPile(from,excluded,focus,vehicleId){
-const origin=[from[1],from[0]],candidates=[],claimed=claimedPileIds(vehicleId);
+function nearestPile(from,excluded,focus){
+const origin=[from[1],from[0]];
+// Keep collection local: don't send a tractor across the whole territory
+// just because the next pile happens to be the only reachable one.
+const candidates=[];
 for(const x of records.values()){
-if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id)||claimed.has(x.id))continue;
+if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id))continue;
 if(focus==="iron"&&x.type!=="iron")continue;
 if(focus==="electrical"&&x.type!=="electrical")continue;
 const direct=dist(origin,[x.coordinates[0],x.coordinates[1]]);
 candidates.push({pile:x,direct});
 }
 candidates.sort((a,b)=>a.direct-b.direct);
+// Try nearest piles first; if a road route exists, take the first reachable one.
 for(const c of candidates){
 const x=c.pile,route=window.WorldRoads.getRoute(origin,[x.coordinates[1],x.coordinates[0]]);
-if(!route||!Array.isArray(route.coordinates)||route.coordinates.length<2)continue;
-const roadDistance=Number(route.distanceM)||route.coordinates.slice(1).reduce((sum,p,i)=>sum+dist(route.coordinates[i],p),0);
-if(c.direct>8000||roadDistance>Math.max(12000,c.direct*3.5))continue;
-return {pile:x,route};
+if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2)return {pile:x,route};
 }
 return null;
 }
@@ -117,28 +109,11 @@ const arrived=await animate(home,vehicle,trip);if(!arrived||trip.returnRequested
 warehouseDeposit(load,trip.tripId);clearTrip(vehicle);status(vehicle.name+" doručil uložený náklad: "+load.iron.toFixed(1)+" kg železného a "+load.electrical.toFixed(1)+" kg elektrošrotu.");trip=null;load={iron:0,electrical:0};total=0;position=[base.coordinates[1],base.coordinates[0]];
 }else{
 status(vehicle.name+" pokračuje ve svozu z uložené pozice · "+total.toFixed(1)+"/"+capacity+" kg.");
-if(trip.targetId){
-const target=records.get(trip.targetId);
-if(target&&targetsClaimedByOtherVehicle(target.id,vehicle.id)){
-trip.targetId=null;trip.targetName=null;saveTrip(vehicle,trip);
-}else if(target&&target.status==="available"&&target.kilograms>0){
-trip.targetName=pileTargetName(target);saveTrip(vehicle,trip);
-const route=window.WorldRoads.getRoute([position[1],position[0]],[target.coordinates[1],target.coordinates[0]]);
-const direct=dist([position[1],position[0]],[target.coordinates[0],target.coordinates[1]]);
-const roadDistance=route&&Number(route.distanceM);
-if(route&&direct<=8000&&(!Number.isFinite(roadDistance)||roadDistance<=Math.max(12000,direct*3.5))){
-reservedPiles.add(target.id);let reached=false;
-try{reached=await animate(route,vehicle,trip);}finally{reservedPiles.delete(target.id);}
-position=Array.isArray(trip.position)?trip.position:position;
-if(!reached||trip.returnRequested){trip.phase="loading";saveTrip(vehicle,trip);return;}
-trip.position=route.coordinates[route.coordinates.length-1];trip.targetId=null;saveTrip(vehicle,trip);
-}else{trip.targetId=null;trip.targetName=null;saveTrip(vehicle,trip);}
-}else{trip.targetId=null;trip.targetName=null;saveTrip(vehicle,trip);}
-}
+if(trip.targetId){const target=records.get(trip.targetId);if(target&&target.status==="available"&&target.kilograms>0){trip.targetName=pileTargetName(target);saveTrip(vehicle,trip);const route=window.WorldRoads.getRoute([position[1],position[0]],[target.coordinates[1],target.coordinates[0]]);if(route){reservedPiles.add(target.id);let reached=false;try{reached=await animate(route,vehicle,trip);}finally{reservedPiles.delete(target.id);}position=Array.isArray(trip.position)?trip.position:position;if(!reached||trip.returnRequested){trip.phase="loading";saveTrip(vehicle,trip);return;}trip.position=route.coordinates[route.coordinates.length-1];trip.targetId=null;saveTrip(vehicle,trip);}}}
 }
 }
 while(total<capacity){
-const job=nearestPile(position,excluded,vehicle.scrapFocus||"all",vehicle.id);if(!job)break;
+const job=nearestPile(position,excluded,vehicle.scrapFocus||"all");if(!job)break;
 excluded.add(job.pile.id);
 trip={version:2,tripId:vehicle.id+":"+Date.now(),load:{...load},total,position:[...position],phase:"loading",targetId:job.pile.id,targetName:job.pile.type==="electrical"?"Hromada elektrošrotu":"Hromada železného šrotu",startedAt:Date.now()};
 saveTrip(vehicle,trip);
@@ -169,15 +144,12 @@ renderVehicle(pending&&Array.isArray(pending.position)?pending.position:[base.co
 async function collectionCycle(){
 if(!mapRef||!window.WorldRoads||!hasVehicle())return;
 const base=baseState();if(!base||!Array.isArray(base.coordinates))return;
-// Run only one vehicle's route search/animation at a time; parallel shortest-path
-// searches from several tractors can freeze the map on large road graphs.
 for(const vehicle of scrapVehicles()){
-if(activeVehicleCycles.size>0)break;
+if(activeVehicleCycles.has(vehicle.id))continue;
 const latest=baseState();if(!latest||!Array.isArray(latest.coordinates))break;
 const current=latest.vehicles.find(v=>v.id===vehicle.id);if(!current)continue;
 activeVehicleCycles.add(vehicle.id);
 collectWithVehicle(current,latest).catch(e=>{console.warn("WORLD SCRAP COLLECTION:",vehicle.name,e);status(vehicle.name+" nedokončil svoz; uložený náklad zůstává zachovaný.");}).finally(()=>activeVehicleCycles.delete(vehicle.id));
-break;
 }
 }
 function refreshVehicleMarkers(){const b=baseState();if(!mapRef||!b||!Array.isArray(b.coordinates)||b.coordinates.length<2)return false;for(const v of scrapVehicles()){const trip=readTrip(v),point=trip&&Array.isArray(trip.position)?trip.position:[b.coordinates[1],b.coordinates[0]];renderVehicle(point,v);}return true;}
