@@ -236,7 +236,9 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
     <script>
-        let map = L.map('map').setView([49.109068742, 13.867299556], 15); // nový ostrý start
+        let map = L.map('map', { zoomControl: false }).setView([49.109068742, 13.867299556], 15); // nový ostrý start
+        // Zoom vpravo dole: vlevo nahoře ho překrývalo tlačítko Menu.
+        L.control.zoom({ position: 'bottomright' }).addTo(map);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; OpenStreetMap'
         }).addTo(map);
@@ -486,7 +488,20 @@ function closeElectricianBaseDialog() {
     const dialog=document.getElementById("electricianBaseDialog");
     if(dialog) dialog.style.display="none";
 }
+function refreshElectricianBaseState() {
+    // Vehicle scripts update worldElectricianBaseState in localStorage
+    // (status, cargo, focus) while this page keeps its own copy from page
+    // load. Re-read before rendering or buying, otherwise the dialog
+    // shows stale vehicle states and writes the stale copy back over
+    // the live one.
+    try {
+        const saved = JSON.parse(localStorage.getItem("worldElectricianBaseState") || "null");
+        if (saved && typeof saved === "object") electricianBaseState = saved;
+    } catch (_) {}
+    return electricianBaseState;
+}
 function renderElectricianBaseFleet() {
+    refreshElectricianBaseState();
     if(!electricianBaseState) return;
     if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
     const vehicle=electricianBaseState.vehicles.find(v=>v.type==="scrap-multicar");
@@ -541,9 +556,11 @@ function renderElectricianBaseFleet() {
         powerLineButton.textContent=powerLineTruck?"Servisní auto je již zakoupené":"Koupit servisní auto – 10 000 Kč";
         powerLineButton.style.opacity=powerLineTruck?".65":"1";
     }
-    localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
+    // Rendering must not write state back: it would overwrite live
+    // vehicle updates made by the vehicle scripts since page load.
 }
 function buyElectricianPowerLineTruck() {
+    refreshElectricianBaseState();
     if(!electricianBaseState) return;
     if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
     if(electricianBaseState.vehicles.some(v=>v.type==="powerline-truck"&&v.purchased===true)) return;
@@ -564,6 +581,7 @@ function buyElectricianPowerLineTruck() {
         window.WorldElectricianPowerLineTruck.refresh();
 }
 function buyElectricianFelicia() {
+    refreshElectricianBaseState();
     if(!electricianBaseState) return;
     if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
     if(electricianBaseState.vehicles.some(v=>v.type==="transformer-felicia"&&v.purchased===true)) return;
@@ -589,9 +607,12 @@ function renderScrapTractorFleet() {
     if(!vehicles.length) { target.textContent="Zatím nemáš žádný traktor s valníkem."; return; }
     target.innerHTML=vehicles.map((v,index)=>{
         const small=v.type==="scrap-small-tractor", name=small?"Malý traktor s valníkem":"Velký traktor s valníkem";
+        // A saved trip means the tractor is out collecting even if its
+        // status field has not been refreshed yet.
+        const inTerrain=v.status==="deployed"||!!localStorage.getItem("worldScrapTrip:"+v.id);
         return '<div style="padding:8px 9px;margin:5px 0;border:1px solid #e0e5ea;border-radius:8px;background:#fff">'
           +'<div style="font-weight:700;color:#273444">🚜 '+name+' #'+(index+1)+'</div>'
-          +'<div style="font-size:11px;color:#697586;margin:2px 0 5px">Kapacita '+(small?150:350)+' kg · '+(v.status==="deployed"?"v terénu":"připraveno")+'</div></div>';
+          +'<div style="font-size:11px;color:#697586;margin:2px 0 5px">Kapacita '+(small?150:350)+' kg · '+(inTerrain?"v terénu":"připraveno")+'</div></div>';
     }).join("");
 }
 function setScrapVehicleFocus(vehicleId,focus) {
@@ -604,6 +625,7 @@ function setScrapVehicleFocus(vehicleId,focus) {
     if(window.WorldScrap&&typeof window.WorldScrap.setVehicleFocus==="function") window.WorldScrap.setVehicleFocus(vehicleId,focus);
 }
 function buyScrapTractor(size) {
+    refreshElectricianBaseState();
     if(!electricianBaseState) return;
     if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
     const small=size==="small", type=small?"scrap-small-tractor":"scrap-large-tractor";
@@ -622,6 +644,7 @@ function buyScrapTractor(size) {
     if(window.WorldScrap&&typeof window.WorldScrap.runCollection==="function") window.WorldScrap.runCollection();
 }
 function buyScrapMulticar() {
+    refreshElectricianBaseState();
     if(!electricianBaseState) return;
     if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
     if(electricianBaseState.vehicles.some(v=>v.type==="scrap-multicar")) return;
@@ -697,6 +720,8 @@ if (savedPolygon) {
 
 
         let polygon = L.polygon(polygonPoints, { color: 'blue' }).addTo(map);
+        // Rozlohu ukaž hned po obnovení uloženého polygonu, ne až při expanzi.
+        document.getElementById("area").textContent = calculatePolygonArea(polygonPoints).toFixed(2);
 
 // Nová hra si vyžádá vlastní startovní místo; rozehraná hra pokračuje beze změny.
 if (awaitingStartingLocation) {
@@ -1961,8 +1986,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20261219-7"></script>
-<script src="./electrical-network.js?v=20261219-7"></script>
+<script src="./settlements.js?v=20261219-9"></script>
+<script src="./electrical-network.js?v=20261219-9"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -1970,9 +1995,9 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20261219-7"></script>
-<script src="./scrap-system.js?v=20261219-7"></script>
-<script src="./electrician-felicia.js?v=20261219-7"></script>
-<script src="./electrician-powerline-truck.js?v=20261219-7"></script>
+<script src="./road-loader.js?v=20261219-9"></script>
+<script src="./scrap-system.js?v=20261219-9"></script>
+<script src="./electrician-felicia.js?v=20261219-9"></script>
+<script src="./electrician-powerline-truck.js?v=20261219-9"></script>
 </body>
 </html>

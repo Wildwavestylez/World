@@ -106,28 +106,42 @@ const origin=[from[1],from[0]],attempted=new Set();
 const forcedId=forcedPileTargets.get(vehicleId),forced=forcedId&&records.get(forcedId);
 if(forced&&forced.status==="available"&&forced.kilograms>0&&!excluded.has(forcedId)&&!reservedPiles.has(forcedId)&&(!focus||focus==="all"||forced.type===focus)){
 const forcedRoute=scrapRoute(origin,[forced.coordinates[1],forced.coordinates[0]]);
-if(forcedRoute&&Array.isArray(forcedRoute.coordinates)&&forcedRoute.coordinates.length>=2&&Number.isFinite(forcedRoute.distanceM))return{pile:forced,route:forcedRoute};
+if(forcedRoute&&Array.isArray(forcedRoute.coordinates)&&forcedRoute.coordinates.length>=2&&Number.isFinite(forcedRoute.distanceM)){reservedPiles.add(forced.id);return{pile:forced,route:forcedRoute};}
 }
-// Expand local grid rings if no route is found. Route only three nearest candidates
-// per search radius and yield after each route so the browser can stay responsive.
+// Candidates are already sorted by direct distance. Route them in that
+// order and take the first reachable pile instead of routing every
+// candidate to find the theoretically shortest road route: routing is
+// the expensive part on a phone, and doing it for all candidates for
+// every tractor at once starved later vehicles of CPU so they appeared
+// parked at the base. Reserve the pile here, before returning, so the
+// next vehicle's search cannot pick the same pile.
 for(const rings of [2,4,8,16,32,48,64]){
 // nearbyPileCandidates expects [lon, lat] (same order as pile.coordinates
 // and pileCell), while origin here is [lat, lon] for WorldRoads.getRoute.
 // Passing origin unchanged swapped the grid cells, so no pile near the
 // vehicle was ever found and scrap tractors stayed parked at the base.
 const candidates=nearbyPileCandidates([origin[1],origin[0]],excluded,focus,rings,attempted);if(!candidates.length)continue;
-let best=null;
 for(let i=0;i<candidates.length;i++){
 const x=candidates[i].pile;attempted.add(x.id);const route=scrapRoute(origin,[x.coordinates[1],x.coordinates[0]]);
-if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2&&Number.isFinite(route.distanceM)&&(!best||route.distanceM<best.route.distanceM))best={pile:x,route};
+if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2&&Number.isFinite(route.distanceM)){reservedPiles.add(x.id);return{pile:x,route};}
 if((i+1)%PILE_ROUTE_BATCH===0)await new Promise(resolve=>setTimeout(resolve,0));
 }
-if(best)return best;
 }
 const all=Array.from(records.values()).filter(x=>x.status==="available"&&x.kilograms>0&&(!focus||focus==="all"||x.type===focus));
 const free=all.filter(x=>!reservedPiles.has(x.id));
 vehicleWaitReasons.set(vehicleId,!all.length?"Žádná dostupná hromada odpovídající zaměření svozu.":!free.length?"Všechny vhodné hromady jsou právě rezervované jinými traktory.":"Hromady existují, ale nepodařilo se najít průjezdnou trasu.");
 return null;
+}
+// Serialize pile searches across vehicles: one tractor routes at a time,
+// reserves its pile, and only then does the next tractor search. Running
+// all searches concurrently saturated the phone CPU and later vehicles
+// sat at the base while earlier ones monopolized routing.
+let pileSearchQueue=Promise.resolve();
+function queuedNearestPile(from,excluded,focus,vehicleId){
+const run=()=>nearestPile(from,excluded,focus,vehicleId);
+const result=pileSearchQueue.then(run,run);
+pileSearchQueue=result.catch(()=>{});
+return result;
 }
 async function collectWithVehicle(vehicle,base){
 const capacity=vehicleCapacity(vehicle);let trip=readTrip(vehicle);
@@ -151,7 +165,7 @@ if(trip.targetId){const target=records.get(trip.targetId);if(target&&target.stat
 }
 }
 while(total<capacity){
-const job=await nearestPile(position,excluded,vehicle.scrapFocus||"all",vehicle.id);if(!job)break;
+const job=await queuedNearestPile(position,excluded,vehicle.scrapFocus||"all",vehicle.id);if(!job)break;
 if(forcedPileTargets.get(vehicle.id)===job.pile.id)forcedPileTargets.delete(vehicle.id);
 excluded.add(job.pile.id);
 trip={version:2,tripId:vehicle.id+":"+Date.now(),load:{...load},total,position:[...position],phase:"loading",targetId:job.pile.id,targetName:pileTargetName(job.pile),startedAt:Date.now()};

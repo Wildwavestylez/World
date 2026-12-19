@@ -257,6 +257,7 @@
             tile.north.toFixed(5) + "," + tile.east.toFixed(5) +
             ');out body geom;';
         let lastError;
+        let rateLimitWaitMs = null;
         for (const endpoint of OVERPASS_ENDPOINTS) {
             try {
                 const response = await fetch(endpoint, {
@@ -266,10 +267,18 @@
                     signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
                         ? AbortSignal.timeout(45000) : undefined
                 });
-                if (response.status === 429 || response.status === 504) {
+                // 504 je výpadek konkrétního serveru, ne rate-limit:
+                // pokračuj na další endpoint. I 429 platí jen pro daný
+                // endpoint, ostatní mohou fungovat; pauzu hlas až tehdy,
+                // když selžou všechny.
+                if (response.status === 429) {
                     const wait = retryDelayFromHeader(response.headers.get("Retry-After"));
-                    throw Object.assign(new Error("OpenStreetMap žádá o pauzu. Další pokus nejdříve za " +
-                        Math.ceil(wait / 1000) + " s."), { waitMs: wait, rateLimited: true });
+                    rateLimitWaitMs = rateLimitWaitMs === null ? wait : Math.min(rateLimitWaitMs, wait);
+                    throw Object.assign(new Error("Overpass endpoint omezil požadavky (429)."),
+                        { waitMs: wait, rateLimited: true });
+                }
+                if (response.status === 504) {
+                    throw new Error("Overpass endpoint neodpovídá (504).");
                 }
                 if (!response.ok) {
                     const detail = (await response.text()).replace(/\\s+/g, " ").slice(0, 140);
@@ -294,8 +303,14 @@
                 );
             } catch (error) {
                 lastError = error;
-                if (error.rateLimited) throw error;
+                // Zkus další endpoint; rate-limit jednoho serveru nesmí
+                // zastavit načítání, dokud zbývají záložní servery.
             }
+        }
+        if (rateLimitWaitMs !== null && lastError && lastError.rateLimited) {
+            throw Object.assign(new Error("OpenStreetMap žádá o pauzu. Další pokus nejdříve za " +
+                Math.ceil(rateLimitWaitMs / 1000) + " s."),
+                { waitMs: rateLimitWaitMs, rateLimited: true });
         }
         throw lastError || new Error("Silniční data nejsou momentálně dostupná.");
     }
@@ -519,11 +534,20 @@
         const distances = new Map([[startKey, 0]]);
         const previous = new Map();
         const pending = [];
+        // endKey may be a Set of target keys: stop once every target has
+        // been settled instead of exploring the whole graph. getRoute
+        // passes both endpoints of the destination edge; without this it
+        // ran two full-graph searches per route.
+        const remaining = endKey instanceof Set ? new Set(endKey)
+            : endKey !== null ? new Set([endKey]) : null;
         heapPush(pending, { key: startKey, distance: 0 });
         while (pending.length) {
             const current = heapPop(pending);
             if (current.distance !== distances.get(current.key)) continue;
-            if (endKey !== null && current.key === endKey) break;
+            if (remaining) {
+                remaining.delete(current.key);
+                if (!remaining.size) break;
+            }
             const node = roadGraph.get(current.key);
             if (!node) continue;
             for (const edge of node.edges) {
@@ -1162,6 +1186,26 @@
         let best = null;
         for (const segment of segmentObjects.values()) {
             const coords = segment.coordinates || [];
+            if (coords.length < 2) continue;
+            // Skip segments whose bounding box cannot beat the current
+            // best snap; scanning every point of every segment on each
+            // route was a major cost on the phone.
+            if (!segment._snapBBox) {
+                let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+                for (const coord of coords) {
+                    if (coord[0] < minLon) minLon = coord[0];
+                    if (coord[0] > maxLon) maxLon = coord[0];
+                    if (coord[1] < minLat) minLat = coord[1];
+                    if (coord[1] > maxLat) maxLat = coord[1];
+                }
+                segment._snapBBox = { minLon, maxLon, minLat, maxLat };
+            }
+            if (best) {
+                const box = segment._snapBBox;
+                const dxM = Math.max(box.minLon - point[0], 0, point[0] - box.maxLon) * cosLat * 111320;
+                const dyM = Math.max(box.minLat - point[1], 0, point[1] - box.maxLat) * 110540;
+                if (Math.hypot(dxM, dyM) > best.distanceM) continue;
+            }
             for (let i = 1; i < coords.length; i++) {
                 const a = coords[i - 1], b = coords[i];
                 const ax = (a[0] - point[0]) * cosLat, ay = a[1] - point[1];
@@ -1278,7 +1322,8 @@
             let best = null;
             for (const startEnd of startEnds) {
                 if (!roadGraph.has(startEnd.key)) continue;
-                const { distances, previous } = dijkstra(startEnd.key);
+                const { distances, previous } = dijkstra(
+                    startEnd.key, new Set(endEnds.map(endEnd => endEnd.key)));
                 for (const endEnd of endEnds) {
                     const graphM = distances.get(endEnd.key);
                     if (!Number.isFinite(graphM)) continue;
