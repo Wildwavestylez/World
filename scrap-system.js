@@ -69,15 +69,13 @@ function tripKey(vehicle){return "worldScrapTrip:"+vehicle.id;}
 function readTrip(vehicle){try{return JSON.parse(localStorage.getItem(tripKey(vehicle))||"null");}catch(_){return null;}}
 function saveTrip(vehicle,trip){localStorage.setItem(tripKey(vehicle),JSON.stringify(trip));const marker=vehicleMarkers.get(vehicle.id);if(marker&&marker.isPopupOpen())marker.setPopupContent(vehiclePopupHtml(vehicle));}
 function clearTrip(vehicle){localStorage.removeItem(tripKey(vehicle));}
-// Scrap tractors alone may use direct terrain travel when the shared road
-// router cannot produce a path. Keep WorldRoads unchanged for Felicia,
-// electrician trucks and all other road vehicles.
+// Tractors use the same mixed road/off-road routing as electrician vehicles.
+// WorldRoads.getRoute adds a terrain connector from the real start to the
+// nearest road graph node, follows the road graph, then connects from the
+// nearest road node to the exact destination. No straight-line fallback:
+// if no road route exists, the trip waits rather than cutting across terrain.
 function scrapRoute(from,to){
-const route=window.WorldRoads&&window.WorldRoads.getRoute(from,to);
-if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2&&Number.isFinite(route.distanceM))return route;
-const a=[Number(from[1]),Number(from[0])],b=[Number(to[1]),Number(to[0])];
-if(!a.every(Number.isFinite)||!b.every(Number.isFinite))return null;
-return{coordinates:[a,b],keys:[null,null],distanceM:dist(a,b)};
+return window.WorldRoads&&window.WorldRoads.getRoute(from,to)||null;
 }
 async function animate(route,vehicle,trip){const coords=route&&route.coordinates;if(!coords||coords.length<2)return false;let lastSave=0;for(let i=1;i<coords.length;i++){const a=coords[i-1],b=coords[i],fromKey=route.keys?.[i-1],toKey=route.keys?.[i];const speedProfile=vehicle.type==="scrap-small-tractor"?"smalltractor":vehicle.type==="scrap-large-tractor"?"largetractor":"multicar";let speed=window.WorldRoads.getVehicleSpeed(speedProfile,fromKey,toKey);if(!Number.isFinite(speed)||speed<=0)speed=(speedProfile==="smalltractor"?20:speedProfile==="largetractor"?20:12)/3.6;const duration=Math.max(180,dist(a,b)/speed*1000),start=performance.now();const completed=await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-start)/duration),point=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];renderVehicle(point,vehicle);trip.position=point;if(now-lastSave>=1000){saveTrip(vehicle,trip);lastSave=now;}if(trip.returnRequested){saveTrip(vehicle,trip);resolve(false);return;}if(t<1)requestAnimationFrame(frame);else{trip.position=[b[0],b[1]];saveTrip(vehicle,trip);resolve(true);}}requestAnimationFrame(frame);});if(!completed)return false;}return true;}
 function warehouseDeposit(load,tripId){let w;try{w=JSON.parse(localStorage.getItem(WAREHOUSE_KEY)||"null")||{};}catch(_){w={};}w=Object.assign({version:1,ironScrapKg:0,electricalScrapKg:0,transformerParts:0,powerLineParts:0},w);w.ironScrapKg=Number(w.ironScrapKg)||0;w.electricalScrapKg=Number(w.electricalScrapKg)||0;w.scrapDeliveredTrips=Array.isArray(w.scrapDeliveredTrips)?w.scrapDeliveredTrips:[];if(tripId&&w.scrapDeliveredTrips.includes(tripId))return false;w.ironScrapKg+=Number(load.iron)||0;w.electricalScrapKg+=Number(load.electrical)||0;if(tripId){w.scrapDeliveredTrips.push(tripId);if(w.scrapDeliveredTrips.length>100)w.scrapDeliveredTrips=w.scrapDeliveredTrips.slice(-100);}localStorage.setItem(WAREHOUSE_KEY,JSON.stringify(w));return true;}
