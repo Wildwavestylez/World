@@ -25,7 +25,7 @@ function generateRoads(segments,settlements,existing,oldBoundary){const out=[];f
 function generateTransformers(transformers,existing,oldBoundary){const out=[];for(const t of transformers){const c=t.coordinates;if(!Array.isArray(c)||c.length<2)continue;for(let i=0;i<2;i++){const id="transformer:"+t.id+":iron:"+i;if(existing.has(id))continue;const angle=rnd(id+":angle")*Math.PI*2,m=31+i*14,p=[c[1]+Math.cos(angle)*m/110540,c[0]+Math.sin(angle)*m/(111320*Math.max(.2,Math.cos(c[1]*Math.PI/180)))];if(!inside(p)||isPointInPolygon([p[1],p[0]],oldBoundary)||occupied(p,25)||near(p,[...existing.values()],12,x=>x.coordinates))continue;const x=pile(id,"iron",p,10+Math.floor(rnd(id+":kg")*21),"transformer");out.push(x);existing.set(id,x);}
 const id="transformer:"+t.id+":electrical";if(!existing.has(id)&&rnd(id+":spawn")<.65){const a=rnd(id+":angle")*Math.PI*2,p=[c[1]+Math.cos(a)*58/110540,c[0]+Math.sin(a)*58/(111320*Math.max(.2,Math.cos(c[1]*Math.PI/180)))];if(inside(p)&&!isPointInPolygon([p[1],p[0]],oldBoundary)&&!occupied(p,25)&&!near(p,[...existing.values()],12,x=>x.coordinates)){const x=pile(id,"electrical",p,8+Math.floor(rnd(id+":kg")*19),"transformer");out.push(x);existing.set(id,x);}}}return out;}
 async function refresh(){if(!mapRef)return;try{for(const x of records.values())if(!markers.has(x.id))render(x);}catch(e){console.warn("WORLD SCRAP:",e);}}
-async function generateForNewTerritory(oldBoundary){if(busy||!mapRef||!window.WorldRoads||!window.WorldSettlements||!Array.isArray(oldBoundary)||oldBoundary.length<3)return;busy=true;try{const segs=window.WorldRoads.getSegments(),sett=window.WorldSettlements.getSettlements(),traf=window.WorldSettlements.getTransformers(),existing=new Map(records),added=generateRoads(segs,sett,existing,oldBoundary);added.push(...generateTransformers(traf,existing,oldBoundary));if(added.length){await save(added);added.forEach(x=>records.set(x.id,x));added.forEach(render);}}catch(e){console.warn("WORLD SCRAP territory:",e);}finally{busy=false;}}
+async function generateForNewTerritory(oldBoundary){if(busy||!mapRef||!window.WorldRoads||!window.WorldSettlements||!Array.isArray(oldBoundary)||oldBoundary.length<3)return;busy=true;try{const segs=window.WorldRoads.getSegments(),sett=window.WorldSettlements.getSettlements(),traf=window.WorldSettlements.getTransformers(),existing=new Map(records),added=generateRoads(segs,sett,existing,oldBoundary);added.push(...generateTransformers(traf,existing,oldBoundary));if(added.length){await save(added);added.forEach(x=>{records.set(x.id,x);indexPile(x);});added.forEach(render);}}catch(e){console.warn("WORLD SCRAP territory:",e);}finally{busy=false;}}
 async function generateForNewRoadWays(wayIds){if(busy||!mapRef||!window.WorldRoads||!window.WorldSettlements||!Array.isArray(wayIds)||!wayIds.length)return;busy=true;try{const ids=new Set(wayIds.map(String)),segments=window.WorldRoads.getSegments().filter(seg=>ids.has(String(seg.id).split(":")[1])),sett=window.WorldSettlements.getSettlements(),existing=new Map(records),added=generateRoads(segments,sett,existing);if(added.length){await save(added);added.forEach(x=>records.set(x.id,x));added.forEach(render);}}catch(e){console.warn("WORLD SCRAP:",e);}finally{busy=false;}}
 function baseState(){try{return JSON.parse(localStorage.getItem("worldElectricianBaseState")||"null");}catch(_){return null;}}
 function scrapVehicles(){const b=baseState();return b&&Array.isArray(b.vehicles)?b.vehicles.filter(v=>v&&((v.type==="scrap-multicar")||(v.type==="scrap-small-tractor")||(v.type==="scrap-large-tractor"))):[];}
@@ -71,23 +71,41 @@ function saveTrip(vehicle,trip){localStorage.setItem(tripKey(vehicle),JSON.strin
 function clearTrip(vehicle){localStorage.removeItem(tripKey(vehicle));}
 async function animate(route,vehicle,trip){const coords=route&&route.coordinates;if(!coords||coords.length<2)return false;let lastSave=0;for(let i=1;i<coords.length;i++){const a=coords[i-1],b=coords[i],fromKey=route.keys?.[i-1],toKey=route.keys?.[i];const speedProfile=vehicle.type==="scrap-small-tractor"?"smalltractor":vehicle.type==="scrap-large-tractor"?"largetractor":"multicar";let speed=window.WorldRoads.getVehicleSpeed(speedProfile,fromKey,toKey);if(!Number.isFinite(speed)||speed<=0)speed=(speedProfile==="smalltractor"?20:speedProfile==="largetractor"?20:12)/3.6;const duration=Math.max(180,dist(a,b)/speed*1000),start=performance.now();const completed=await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-start)/duration),point=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];renderVehicle(point,vehicle);trip.position=point;if(now-lastSave>=1000){saveTrip(vehicle,trip);lastSave=now;}if(trip.returnRequested){saveTrip(vehicle,trip);resolve(false);return;}if(t<1)requestAnimationFrame(frame);else{trip.position=[b[0],b[1]];saveTrip(vehicle,trip);resolve(true);}}requestAnimationFrame(frame);});if(!completed)return false;}return true;}
 function warehouseDeposit(load,tripId){let w;try{w=JSON.parse(localStorage.getItem(WAREHOUSE_KEY)||"null")||{};}catch(_){w={};}w=Object.assign({version:1,ironScrapKg:0,electricalScrapKg:0,transformerParts:0,powerLineParts:0},w);w.ironScrapKg=Number(w.ironScrapKg)||0;w.electricalScrapKg=Number(w.electricalScrapKg)||0;w.scrapDeliveredTrips=Array.isArray(w.scrapDeliveredTrips)?w.scrapDeliveredTrips:[];if(tripId&&w.scrapDeliveredTrips.includes(tripId))return false;w.ironScrapKg+=Number(load.iron)||0;w.electricalScrapKg+=Number(load.electrical)||0;if(tripId){w.scrapDeliveredTrips.push(tripId);if(w.scrapDeliveredTrips.length>100)w.scrapDeliveredTrips=w.scrapDeliveredTrips.slice(-100);}localStorage.setItem(WAREHOUSE_KEY,JSON.stringify(w));return true;}
-function nearestPile(from,excluded,focus){
-const origin=[from[1],from[0]];
-// Keep collection local: don't send a tractor across the whole territory
-// just because the next pile happens to be the only reachable one.
-const candidates=[];
-for(const x of records.values()){
-if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id))continue;
-if(focus==="iron"&&x.type!=="iron")continue;
-if(focus==="electrical"&&x.type!=="electrical")continue;
-const direct=dist(origin,[x.coordinates[0],x.coordinates[1]]);
-candidates.push({pile:x,direct});
+// Spatial pile index: ~1 km cells at Central European latitudes. Rebuilt once on cache load;
+// newly generated piles are inserted as they arrive. Vehicle target searches visit nearby cells only.
+const PILE_CELL_DEG=.01, PILE_ROUTE_BATCH=3, PILE_CANDIDATES=12;
+const pileGrid=new Map();
+function pileCell(coords){return Math.floor(coords[1]/PILE_CELL_DEG)+":"+Math.floor(coords[0]/PILE_CELL_DEG);}
+function indexPile(x){if(!x||!Array.isArray(x.coordinates)||x.coordinates.length<2)return;const key=pileCell(x.coordinates);let cell=pileGrid.get(key);if(!cell){cell=[];pileGrid.set(key,cell);}if(!cell.some(p=>p.id===x.id))cell.push(x);}
+function rebuildPileIndex(){pileGrid.clear();for(const x of records.values())indexPile(x);}
+function nearbyPileCandidates(origin,excluded,focus,rings){
+const latCell=Math.floor(origin[1]/PILE_CELL_DEG),lonCell=Math.floor(origin[0]/PILE_CELL_DEG),found=new Map();
+for(let ring=0;ring<=rings;ring++){
+for(let dy=-ring;dy<=ring;dy++)for(let dx=-ring;dx<=ring;dx++){
+if(ring&&Math.max(Math.abs(dx),Math.abs(dy))!==ring)continue;
+const cell=pileGrid.get((latCell+dy)+":"+(lonCell+dx));if(!cell)continue;
+for(const x of cell){
+if(found.has(x.id)||x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id))continue;
+if(focus==="iron"&&x.type!=="iron")continue;if(focus==="electrical"&&x.type!=="electrical")continue;
+found.set(x.id,{pile:x,direct:dist(origin,[x.coordinates[0],x.coordinates[1]])});
 }
-candidates.sort((a,b)=>a.direct-b.direct);
-// Try nearest piles first; if a road route exists, take the first reachable one.
-for(const c of candidates){
-const x=c.pile,route=window.WorldRoads.getRoute(origin,[x.coordinates[1],x.coordinates[0]]);
-if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2)return {pile:x,route};
+}
+}
+return Array.from(found.values()).sort((a,b)=>a.direct-b.direct).slice(0,PILE_CANDIDATES);
+}
+async function nearestPile(from,excluded,focus){
+const origin=[from[1],from[0]];
+// Expand local grid rings if no route is found. Only route a small nearest-candidate batch,
+// and yield between batches so the browser's main thread can render and respond.
+for(const rings of [2,4,8,16,32]){
+const candidates=nearbyPileCandidates(origin,excluded,focus,rings);if(!candidates.length)continue;
+let best=null;
+for(let i=0;i<candidates.length;i++){
+const x=candidates[i].pile,route=window.WorldRoads.getRoute(origin,[x.coordinates[1],x.coordinates[0]]);
+if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2&&Number.isFinite(route.distanceM)&&(!best||route.distanceM<best.route.distanceM))best={pile:x,route};
+if((i+1)%PILE_ROUTE_BATCH===0)await new Promise(resolve=>setTimeout(resolve,0));
+}
+if(best)return best;
 }
 return null;
 }
@@ -113,7 +131,7 @@ if(trip.targetId){const target=records.get(trip.targetId);if(target&&target.stat
 }
 }
 while(total<capacity){
-const job=nearestPile(position,excluded,vehicle.scrapFocus||"all");if(!job)break;
+const job=await nearestPile(position,excluded,vehicle.scrapFocus||"all");if(!job)break;
 excluded.add(job.pile.id);
 trip={version:2,tripId:vehicle.id+":"+Date.now(),load:{...load},total,position:[...position],phase:"loading",targetId:job.pile.id,targetName:pileTargetName(job.pile),startedAt:Date.now()};
 saveTrip(vehicle,trip);
@@ -154,7 +172,7 @@ collectWithVehicle(current,latest).catch(e=>{console.warn("WORLD SCRAP COLLECTIO
 }
 function refreshVehicleMarkers(){const b=baseState();if(!mapRef||!b||!Array.isArray(b.coordinates)||b.coordinates.length<2)return false;for(const v of scrapVehicles()){const trip=readTrip(v),point=trip&&Array.isArray(trip.position)?trip.position:[b.coordinates[1],b.coordinates[0]];renderVehicle(point,v);}return true;}
 function startCollection(){if(vehicleTimer)clearInterval(vehicleTimer);const b=baseState();if(!hasVehicle()||!b||!Array.isArray(b.coordinates)||b.coordinates.length<2)return;refreshVehicleMarkers();vehicleTimer=setInterval(collectionCycle,CYCLE_MS);collectionCycle();}
-async function init(){mapRef=map;const b=baseState();if(hasVehicle()&&b&&Array.isArray(b.coordinates)&&b.coordinates.length>=2)scrapVehicles().forEach(v=>renderVehicle([b.coordinates[1],b.coordinates[0]],v));try{(await readAll()).forEach(x=>records.set(x.id,x));}catch(e){console.warn("WORLD SCRAP cache:",e);}try{await refresh();}catch(e){console.warn("WORLD SCRAP refresh:",e);}startCollection();let attempts=0;const retry=setInterval(async()=>{attempts++;if(window.WorldRoads&&window.WorldRoads.getSegments&&window.WorldRoads.getSegments().length&&window.WorldSettlements&&window.WorldSettlements.getSettlements&&window.WorldSettlements.getTransformers){await refresh();clearInterval(retry);}else if(attempts>=60)clearInterval(retry);},2000);}
+async function init(){mapRef=map;const b=baseState();if(hasVehicle()&&b&&Array.isArray(b.coordinates)&&b.coordinates.length>=2)scrapVehicles().forEach(v=>renderVehicle([b.coordinates[1],b.coordinates[0]],v));try{(await readAll()).forEach(x=>records.set(x.id,x));rebuildPileIndex();}catch(e){console.warn("WORLD SCRAP cache:",e);}try{await refresh();}catch(e){console.warn("WORLD SCRAP refresh:",e);}startCollection();let attempts=0;const retry=setInterval(async()=>{attempts++;if(window.WorldRoads&&window.WorldRoads.getSegments&&window.WorldRoads.getSegments().length&&window.WorldSettlements&&window.WorldSettlements.getSettlements&&window.WorldSettlements.getTransformers){await refresh();clearInterval(retry);}else if(attempts>=60)clearInterval(retry);},2000);}
 window.WorldScrap={refresh,onTerritoryExpanded:generateForNewTerritory,onNewRoadWays:()=>{},getPiles:()=>Array.from(records.values()).map(x=>({...x})),refreshVehicles:refreshVehicleMarkers,runCollection:collectionCycle,sendHome:(id)=>{const v=scrapVehicles().find(x=>x.id===id);if(!v)return false;const trip=readTrip(v);if(!trip)return false;trip.returnRequested=true;trip.phase="returning";trip.targetName="Základna";saveTrip(v,trip);const marker=vehicleMarkers.get(id);if(marker&&marker.getPopup())marker.setPopupContent(vehiclePopupHtml(v));status(v.name+" dostal pokyn k návratu na základnu.");return true;},setVehicleFocus:(id,focus)=>{const b=baseState();const v=b&&b.vehicles&&b.vehicles.find(x=>x.id===id);if(!v||!["all","iron","electrical"].includes(focus))return false;v.scrapFocus=focus;localStorage.setItem("worldElectricianBaseState",JSON.stringify(b));const marker=vehicleMarkers.get(id);if(marker&&marker.getPopup())marker.setPopupContent(vehiclePopupHtml(v));return true;}};
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
 // Pile generation is event-driven by road-data/territory updates, not a 10-second full-map scan.
