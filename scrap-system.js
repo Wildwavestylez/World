@@ -74,7 +74,7 @@ function warehouseDeposit(load,tripId){let w;try{w=JSON.parse(localStorage.getIt
 // Spatial pile index: ~1 km cells at Central European latitudes. Rebuilt once on cache load;
 // newly generated piles are inserted as they arrive. Vehicle target searches visit nearby cells only.
 const PILE_CELL_DEG=.01, PILE_ROUTE_BATCH=1, PILE_CANDIDATES=12;
-const pileGrid=new Map(),forcedPileTargets=new Map(),forceWakeRequested=new Set();
+const pileGrid=new Map(),forcedPileTargets=new Map(),forceWakeRequested=new Set(),vehicleWaitReasons=new Map();
 function pileCell(coords){return Math.floor(coords[1]/PILE_CELL_DEG)+":"+Math.floor(coords[0]/PILE_CELL_DEG);}
 function indexPile(x){if(!x||!Array.isArray(x.coordinates)||x.coordinates.length<2)return;const key=pileCell(x.coordinates);let cell=pileGrid.get(key);if(!cell){cell=[];pileGrid.set(key,cell);}if(!cell.some(p=>p.id===x.id))cell.push(x);}
 function rebuildPileIndex(){pileGrid.clear();for(const x of records.values())indexPile(x);}
@@ -112,6 +112,9 @@ if((i+1)%PILE_ROUTE_BATCH===0)await new Promise(resolve=>setTimeout(resolve,0));
 }
 if(best)return best;
 }
+const all=Array.from(records.values()).filter(x=>x.status==="available"&&x.kilograms>0&&(!focus||focus==="all"||x.type===focus));
+const free=all.filter(x=>!reservedPiles.has(x.id));
+vehicleWaitReasons.set(vehicleId,!all.length?"Žádná dostupná hromada odpovídající zaměření svozu.":!free.length?"Všechny vhodné hromady jsou právě rezervované jinými traktory.":"Hromady existují, ale nepodařilo se najít průjezdnou trasu.");
 return null;
 }
 async function collectWithVehicle(vehicle,base){
@@ -158,7 +161,7 @@ const home=window.WorldRoads.getRoute([position[1],position[0]],base.coordinates
 if(!home){status(vehicle.name+": náklad je bezpečně uložen ve vozidle; cesta zpět zatím není dostupná.");return;}
 trip.phase="returning";trip.targetName="Základna";trip.returnRequested=false;saveTrip(vehicle,trip);status(vehicle.name+" veze "+total.toFixed(1)+" kg šrotu a vrací se…");await animate(home,vehicle,trip);warehouseDeposit(load,trip.tripId);clearTrip(vehicle);
 status(vehicle.name+" dokončil svoz: "+load.iron.toFixed(1)+" kg železného a "+load.electrical.toFixed(1)+" kg elektrošrotu.");
-}else status(vehicle.name+" je připraven. V dosahu zatím není šrot odpovídající zaměření.");
+}else {const reason=vehicleWaitReasons.get(vehicle.id)||"Nenašel dostupný cíl.";status(vehicle.name+" stojí u základny: "+reason+" Automaticky zkusí znovu za "+(CYCLE_MS/1000)+" s.");}
 }finally{
 const pending=readTrip(vehicle);
 const latestState=baseState();const latestVehicle=latestState&&latestState.vehicles&&latestState.vehicles.find(v=>v.id===vehicle.id);if(latestVehicle){latestVehicle.status=pending?"deployed":"parked";localStorage.setItem("worldElectricianBaseState",JSON.stringify(latestState));}
