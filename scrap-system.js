@@ -71,18 +71,19 @@ function saveTrip(vehicle,trip){localStorage.setItem(tripKey(vehicle),JSON.strin
 function clearTrip(vehicle){localStorage.removeItem(tripKey(vehicle));}
 async function animate(route,vehicle,trip){const coords=route&&route.coordinates;if(!coords||coords.length<2)return false;let lastSave=0;for(let i=1;i<coords.length;i++){const a=coords[i-1],b=coords[i],fromKey=route.keys?.[i-1],toKey=route.keys?.[i];const speedProfile=vehicle.type==="scrap-small-tractor"?"smalltractor":vehicle.type==="scrap-large-tractor"?"largetractor":"multicar";let speed=window.WorldRoads.getVehicleSpeed(speedProfile,fromKey,toKey);if(!Number.isFinite(speed)||speed<=0)speed=(speedProfile==="smalltractor"?20:speedProfile==="largetractor"?20:12)/3.6;const duration=Math.max(180,dist(a,b)/speed*1000),start=performance.now();const completed=await new Promise(resolve=>{function frame(now){const t=Math.min(1,(now-start)/duration),point=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];renderVehicle(point,vehicle);trip.position=point;if(now-lastSave>=1000){saveTrip(vehicle,trip);lastSave=now;}if(trip.returnRequested){saveTrip(vehicle,trip);resolve(false);return;}if(t<1)requestAnimationFrame(frame);else{trip.position=[b[0],b[1]];saveTrip(vehicle,trip);resolve(true);}}requestAnimationFrame(frame);});if(!completed)return false;}return true;}
 function warehouseDeposit(load,tripId){let w;try{w=JSON.parse(localStorage.getItem(WAREHOUSE_KEY)||"null")||{};}catch(_){w={};}w=Object.assign({version:1,ironScrapKg:0,electricalScrapKg:0,transformerParts:0,powerLineParts:0},w);w.ironScrapKg=Number(w.ironScrapKg)||0;w.electricalScrapKg=Number(w.electricalScrapKg)||0;w.scrapDeliveredTrips=Array.isArray(w.scrapDeliveredTrips)?w.scrapDeliveredTrips:[];if(tripId&&w.scrapDeliveredTrips.includes(tripId))return false;w.ironScrapKg+=Number(load.iron)||0;w.electricalScrapKg+=Number(load.electrical)||0;if(tripId){w.scrapDeliveredTrips.push(tripId);if(w.scrapDeliveredTrips.length>100)w.scrapDeliveredTrips=w.scrapDeliveredTrips.slice(-100);}localStorage.setItem(WAREHOUSE_KEY,JSON.stringify(w));return true;}
-function targetsClaimedByOtherVehicle(pileId,vehicleId){
+function claimedPileIds(vehicleId){
+const claimed=new Set();
 for(const other of scrapVehicles()){
 if(other.id===vehicleId)continue;
 const saved=readTrip(other);
-if(saved&&saved.targetId===pileId&&saved.phase!=="returning"&&!saved.returnRequested)return true;
+if(saved&&saved.targetId&&saved.phase!=="returning"&&!saved.returnRequested)claimed.add(saved.targetId);
 }
-return false;
+return claimed;
 }
 function nearestPile(from,excluded,focus,vehicleId){
-const origin=[from[1],from[0]],candidates=[];
+const origin=[from[1],from[0]],candidates=[],claimed=claimedPileIds(vehicleId);
 for(const x of records.values()){
-if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id)||targetsClaimedByOtherVehicle(x.id,vehicleId))continue;
+if(x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id)||claimed.has(x.id))continue;
 if(focus==="iron"&&x.type!=="iron")continue;
 if(focus==="electrical"&&x.type!=="electrical")continue;
 const direct=dist(origin,[x.coordinates[0],x.coordinates[1]]);
@@ -168,12 +169,15 @@ renderVehicle(pending&&Array.isArray(pending.position)?pending.position:[base.co
 async function collectionCycle(){
 if(!mapRef||!window.WorldRoads||!hasVehicle())return;
 const base=baseState();if(!base||!Array.isArray(base.coordinates))return;
+// Run only one vehicle's route search/animation at a time; parallel shortest-path
+// searches from several tractors can freeze the map on large road graphs.
 for(const vehicle of scrapVehicles()){
-if(activeVehicleCycles.has(vehicle.id))continue;
+if(activeVehicleCycles.size>0)break;
 const latest=baseState();if(!latest||!Array.isArray(latest.coordinates))break;
 const current=latest.vehicles.find(v=>v.id===vehicle.id);if(!current)continue;
 activeVehicleCycles.add(vehicle.id);
 collectWithVehicle(current,latest).catch(e=>{console.warn("WORLD SCRAP COLLECTION:",vehicle.name,e);status(vehicle.name+" nedokončil svoz; uložený náklad zůstává zachovaný.");}).finally(()=>activeVehicleCycles.delete(vehicle.id));
+break;
 }
 }
 function refreshVehicleMarkers(){const b=baseState();if(!mapRef||!b||!Array.isArray(b.coordinates)||b.coordinates.length<2)return false;for(const v of scrapVehicles()){const trip=readTrip(v),point=trip&&Array.isArray(trip.position)?trip.position:[b.coordinates[1],b.coordinates[0]];renderVehicle(point,v);}return true;}
