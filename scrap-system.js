@@ -73,7 +73,7 @@ async function animate(route,vehicle,trip){const coords=route&&route.coordinates
 function warehouseDeposit(load,tripId){let w;try{w=JSON.parse(localStorage.getItem(WAREHOUSE_KEY)||"null")||{};}catch(_){w={};}w=Object.assign({version:1,ironScrapKg:0,electricalScrapKg:0,transformerParts:0,powerLineParts:0},w);w.ironScrapKg=Number(w.ironScrapKg)||0;w.electricalScrapKg=Number(w.electricalScrapKg)||0;w.scrapDeliveredTrips=Array.isArray(w.scrapDeliveredTrips)?w.scrapDeliveredTrips:[];if(tripId&&w.scrapDeliveredTrips.includes(tripId))return false;w.ironScrapKg+=Number(load.iron)||0;w.electricalScrapKg+=Number(load.electrical)||0;if(tripId){w.scrapDeliveredTrips.push(tripId);if(w.scrapDeliveredTrips.length>100)w.scrapDeliveredTrips=w.scrapDeliveredTrips.slice(-100);}localStorage.setItem(WAREHOUSE_KEY,JSON.stringify(w));return true;}
 // Spatial pile index: ~1 km cells at Central European latitudes. Rebuilt once on cache load;
 // newly generated piles are inserted as they arrive. Vehicle target searches visit nearby cells only.
-const PILE_CELL_DEG=.01, PILE_ROUTE_BATCH=1, PILE_CANDIDATES=3;
+const PILE_CELL_DEG=.01, PILE_ROUTE_BATCH=1, PILE_CANDIDATES=12;
 const pileGrid=new Map(),forcedPileTargets=new Map(),forceWakeRequested=new Set();
 function pileCell(coords){return Math.floor(coords[1]/PILE_CELL_DEG)+":"+Math.floor(coords[0]/PILE_CELL_DEG);}
 function indexPile(x){if(!x||!Array.isArray(x.coordinates)||x.coordinates.length<2)return;const key=pileCell(x.coordinates);let cell=pileGrid.get(key);if(!cell){cell=[];pileGrid.set(key,cell);}if(!cell.some(p=>p.id===x.id))cell.push(x);}
@@ -102,7 +102,7 @@ if(forcedRoute&&Array.isArray(forcedRoute.coordinates)&&forcedRoute.coordinates.
 }
 // Expand local grid rings if no route is found. Route only three nearest candidates
 // per search radius and yield after each route so the browser can stay responsive.
-for(const rings of [2,4,8,16,32]){
+for(const rings of [2,4,8,16,32,48,64]){
 const candidates=nearbyPileCandidates(origin,excluded,focus,rings,attempted);if(!candidates.length)continue;
 let best=null;
 for(let i=0;i<candidates.length;i++){
