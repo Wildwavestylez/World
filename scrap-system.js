@@ -78,14 +78,14 @@ const pileGrid=new Map();
 function pileCell(coords){return Math.floor(coords[1]/PILE_CELL_DEG)+":"+Math.floor(coords[0]/PILE_CELL_DEG);}
 function indexPile(x){if(!x||!Array.isArray(x.coordinates)||x.coordinates.length<2)return;const key=pileCell(x.coordinates);let cell=pileGrid.get(key);if(!cell){cell=[];pileGrid.set(key,cell);}if(!cell.some(p=>p.id===x.id))cell.push(x);}
 function rebuildPileIndex(){pileGrid.clear();for(const x of records.values())indexPile(x);}
-function nearbyPileCandidates(origin,excluded,focus,rings){
+function nearbyPileCandidates(origin,excluded,focus,rings,attempted){
 const latCell=Math.floor(origin[1]/PILE_CELL_DEG),lonCell=Math.floor(origin[0]/PILE_CELL_DEG),found=new Map();
 for(let ring=0;ring<=rings;ring++){
 for(let dy=-ring;dy<=ring;dy++)for(let dx=-ring;dx<=ring;dx++){
 if(ring&&Math.max(Math.abs(dx),Math.abs(dy))!==ring)continue;
 const cell=pileGrid.get((latCell+dy)+":"+(lonCell+dx));if(!cell)continue;
 for(const x of cell){
-if(found.has(x.id)||x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id))continue;
+if(found.has(x.id)||attempted.has(x.id)||x.status!=="available"||x.kilograms<=0||excluded.has(x.id)||reservedPiles.has(x.id))continue;
 if(focus==="iron"&&x.type!=="iron")continue;if(focus==="electrical"&&x.type!=="electrical")continue;
 found.set(x.id,{pile:x,direct:dist(origin,[x.coordinates[0],x.coordinates[1]])});
 }
@@ -94,14 +94,14 @@ found.set(x.id,{pile:x,direct:dist(origin,[x.coordinates[0],x.coordinates[1]])})
 return Array.from(found.values()).sort((a,b)=>a.direct-b.direct).slice(0,PILE_CANDIDATES);
 }
 async function nearestPile(from,excluded,focus){
-const origin=[from[1],from[0]];
+const origin=[from[1],from[0]],attempted=new Set();
 // Expand local grid rings if no route is found. Only route a small nearest-candidate batch,
 // and yield between batches so the browser's main thread can render and respond.
 for(const rings of [2,4,8,16,32]){
-const candidates=nearbyPileCandidates(origin,excluded,focus,rings);if(!candidates.length)continue;
+const candidates=nearbyPileCandidates(origin,excluded,focus,rings,attempted);if(!candidates.length)continue;
 let best=null;
 for(let i=0;i<candidates.length;i++){
-const x=candidates[i].pile,route=window.WorldRoads.getRoute(origin,[x.coordinates[1],x.coordinates[0]]);
+const x=candidates[i].pile;attempted.add(x.id);const route=window.WorldRoads.getRoute(origin,[x.coordinates[1],x.coordinates[0]]);
 if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2&&Number.isFinite(route.distanceM)&&(!best||route.distanceM<best.route.distanceM))best={pile:x,route};
 if((i+1)%PILE_ROUTE_BATCH===0)await new Promise(resolve=>setTimeout(resolve,0));
 }
