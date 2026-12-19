@@ -1152,6 +1152,66 @@
         }
     }
 
+    // Snap a [lon, lat] point to the closest point ON a road segment, not
+    // merely to the closest graph node. Graph nodes can be up to ~200 m
+    // apart along a straight road, so node snapping made vehicles cut
+    // diagonally across fields to reach the road. Segment snapping joins
+    // the road at the perpendicular point instead.
+    function nearestRoadSnap(point) {
+        const cosLat = Math.max(0.2, Math.cos(point[1] * Math.PI / 180));
+        let best = null;
+        for (const segment of segmentObjects.values()) {
+            const coords = segment.coordinates || [];
+            for (let i = 1; i < coords.length; i++) {
+                const a = coords[i - 1], b = coords[i];
+                const ax = (a[0] - point[0]) * cosLat, ay = a[1] - point[1];
+                const bx = (b[0] - point[0]) * cosLat, by = b[1] - point[1];
+                const dx = bx - ax, dy = by - ay;
+                const lengthSq = dx * dx + dy * dy;
+                const t = lengthSq > 0
+                    ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSq))
+                    : 0;
+                const snapped = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                const distanceM = haversine(point, snapped);
+                if (!best || distanceM < best.distanceM) {
+                    best = {
+                        point: snapped,
+                        distanceM,
+                        segmentId: segment.id,
+                        fromKey: graphNodeKey(a),
+                        toKey: graphNodeKey(b),
+                        fromPoint: a,
+                        toPoint: b,
+                        edgeLengthM: haversine(a, b),
+                        t
+                    };
+                }
+            }
+        }
+        return best;
+    }
+
+    function reconstructKeys(previous, startKey, endKey) {
+        const keys = [];
+        let cursor = endKey;
+        while (cursor) {
+            keys.push(cursor);
+            if (cursor === startKey) break;
+            cursor = previous.get(cursor);
+        }
+        if (keys[keys.length - 1] !== startKey) return null;
+        keys.reverse();
+        return keys;
+    }
+
+    // A destination farther than this from any road (e.g. a power-line
+    // fault midway between two villages) is served from the roadside:
+    // the route ends at the snapped road point instead of driving a long
+    // straight line across fields to the exact off-road point. Scrap
+    // piles sit 10-24 m beside roads and transformers near settlements,
+    // so their exact destinations stay reachable within this limit.
+    const MAX_DESTINATION_TERRAIN_M = 300;
+
     window.WorldRoads = {
         onTerritoryExpanded() {
             // Newly owned area can overlap already-cached OSM tiles. Re-check cached ways
@@ -1168,31 +1228,76 @@
         },
         getSegments() { return Array.from(segmentObjects.values()).map(segment => ({ id: segment.id, highway: segment.highway, coordinates: segment.coordinates.map(point => point.slice()), lengthM: segment.lengthM, condition: segmentStates.get(segment.id) || "red" })); },
         getRoute(from, to) {
-            const start = nearestGraphNode(from), end = nearestGraphNode(to);
-            if (!start || !end) return null;
-            const path = shortestPath(start.node.key, end.node.key);
-            if (!path || !path.coordinates.length) return null;
+            // from/to are [lat, lon]; the road graph uses [lon, lat].
             const origin = [from[1], from[0]];
             const destination = [to[1], to[0]];
-            const coordinates = [origin];
-            const keys = [null];
-            path.keys.forEach((key, index) => {
-                const point = path.coordinates[index];
-                if (haversine(coordinates[coordinates.length - 1], point) > 1) {
-                    coordinates.push(point.slice());
-                    keys.push(key);
-                } else {
-                    keys[keys.length - 1] = key;
+            const startSnap = nearestRoadSnap(origin);
+            const endSnap = nearestRoadSnap(destination);
+            if (!startSnap || !endSnap) return null;
+
+            const points = [];
+            const pushPoint = (point, key) => {
+                const last = points[points.length - 1];
+                if (last && haversine(last.point, point) <= 1) {
+                    if (key) last.key = key;
+                    return;
                 }
-            });
-            if (haversine(coordinates[coordinates.length - 1], destination) > 1) {
-                coordinates.push(destination);
-                keys.push(null);
-            } else {
-                keys[keys.length - 1] = path.keys[path.keys.length - 1];
+                points.push({ point: point.slice(), key: key || null });
+            };
+            const finish = () => {
+                if (endSnap.distanceM <= MAX_DESTINATION_TERRAIN_M) {
+                    pushPoint(destination, null);
+                }
+                if (points.length < 2) return null;
+                const coordinates = points.map(item => item.point);
+                const keys = points.map(item => item.key);
+                const distanceM = coordinates.slice(1).reduce(
+                    (sum, point, index) => sum + haversine(coordinates[index], point), 0);
+                return { coordinates, keys, distanceM };
+            };
+
+            pushPoint(origin, null);
+
+            // Both ends snap onto the same road edge: drive along it.
+            if (startSnap.fromKey === endSnap.fromKey && startSnap.toKey === endSnap.toKey) {
+                pushPoint(startSnap.point, startSnap.fromKey);
+                pushPoint(endSnap.point, endSnap.fromKey);
+                return finish();
             }
-            const distanceM = coordinates.slice(1).reduce((sum, point, index) => sum + haversine(coordinates[index], point), 0);
-            return { coordinates, keys, distanceM };
+
+            // Otherwise join the graph at either endpoint of the snapped
+            // edges, whichever combination gives the shortest road route.
+            const startEnds = [
+                { key: startSnap.fromKey, alongM: startSnap.t * startSnap.edgeLengthM },
+                { key: startSnap.toKey, alongM: (1 - startSnap.t) * startSnap.edgeLengthM }
+            ];
+            const endEnds = [
+                { key: endSnap.fromKey, alongM: endSnap.t * endSnap.edgeLengthM },
+                { key: endSnap.toKey, alongM: (1 - endSnap.t) * endSnap.edgeLengthM }
+            ];
+            let best = null;
+            for (const startEnd of startEnds) {
+                if (!roadGraph.has(startEnd.key)) continue;
+                const { distances, previous } = dijkstra(startEnd.key);
+                for (const endEnd of endEnds) {
+                    const graphM = distances.get(endEnd.key);
+                    if (!Number.isFinite(graphM)) continue;
+                    const totalM = startEnd.alongM + graphM + endEnd.alongM;
+                    if (best && totalM >= best.totalM) continue;
+                    const keys = reconstructKeys(previous, startEnd.key, endEnd.key);
+                    if (!keys) continue;
+                    best = { totalM, keys, startEnd, endEnd };
+                }
+            }
+            if (!best) return null;
+
+            pushPoint(startSnap.point, best.startEnd.key);
+            for (const key of best.keys) {
+                const node = roadGraph.get(key);
+                if (node) pushPoint(node.point, key);
+            }
+            pushPoint(endSnap.point, best.endEnd.key);
+            return finish();
         },
         getVehicleSpeed(vehicleType, fromKey, toKey) {
             return roadSpeedMps(vehicleType, fromKey, toKey);

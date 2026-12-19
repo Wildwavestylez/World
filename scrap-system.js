@@ -111,7 +111,11 @@ if(forcedRoute&&Array.isArray(forcedRoute.coordinates)&&forcedRoute.coordinates.
 // Expand local grid rings if no route is found. Route only three nearest candidates
 // per search radius and yield after each route so the browser can stay responsive.
 for(const rings of [2,4,8,16,32,48,64]){
-const candidates=nearbyPileCandidates(origin,excluded,focus,rings,attempted);if(!candidates.length)continue;
+// nearbyPileCandidates expects [lon, lat] (same order as pile.coordinates
+// and pileCell), while origin here is [lat, lon] for WorldRoads.getRoute.
+// Passing origin unchanged swapped the grid cells, so no pile near the
+// vehicle was ever found and scrap tractors stayed parked at the base.
+const candidates=nearbyPileCandidates([origin[1],origin[0]],excluded,focus,rings,attempted);if(!candidates.length)continue;
 let best=null;
 for(let i=0;i<candidates.length;i++){
 const x=candidates[i].pile;attempted.add(x.id);const route=scrapRoute(origin,[x.coordinates[1],x.coordinates[0]]);
