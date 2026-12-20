@@ -1259,6 +1259,11 @@ function sellGarageVehicle(id) {
     if (collection && Array.isArray(baseState[collection])) {
         baseState[collection] = baseState[collection].filter(item => item.id !== id);
     }
+    // Stop a deployed/mid-segment vehicle immediately so it does not
+    // keep working or drive home after being sold.
+    if (window.WorldRoads && typeof window.WorldRoads.removeVehicle === "function") {
+        window.WorldRoads.removeVehicle(id);
+    }
     if (vehicle.type === "liaz") baseState.liazOwned = baseState.liazVehicles.length > 0;
     if (vehicle.type === "liaz") baseState.liazDeployed = baseState.liazVehicles.some(item => item.deployed);
     worldFleetState.vehicles = worldFleetState.vehicles.filter(item => item.id !== id);
@@ -2005,8 +2010,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20261220-1"></script>
-<script src="./electrical-network.js?v=20261220-1"></script>
+<script src="./settlements.js?v=20261220-2"></script>
+<script src="./electrical-network.js?v=20261220-2"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -2014,9 +2019,9 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20261220-1"></script>
-<script src="./scrap-system.js?v=20261220-1"></script>
-<script src="./electrician-felicia.js?v=20261220-1"></script>
-<script src="./electrician-powerline-truck.js?v=20261220-1"></script>
+<script src="./road-loader.js?v=20261220-2"></script>
+<script src="./scrap-system.js?v=20261220-2"></script>
+<script src="./electrician-felicia.js?v=20261220-2"></script>
+<script src="./electrician-powerline-truck.js?v=20261220-2"></script>
 </body>
 </html>
