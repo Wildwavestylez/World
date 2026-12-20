@@ -1000,10 +1000,10 @@ let growthDirectionInitialized = false;
 let localGrowthNoise = {};
 
 // Dva samostatné režimy lokální expanzní vlny:
-// Od 1 000. kroku do 1 000 km²: malý bonus s vrcholem +100 m.
-// Od 1 000 km² včetně: původní velký bonus s vrcholem +1 350 m.
+// Od 1 000. kroku do 500 km²: malý bonus s vrcholem +100 m.
+// Od 500 km² včetně: původní velký bonus s vrcholem +1 350 m.
 const EXPANSION_WAVE_START_TURN = 1000;
-const EXPANSION_WAVE_START_AREA_KM2 = 1000;
+const EXPANSION_WAVE_START_AREA_KM2 = 500;
 const EXPANSION_WAVE_ROTATIONS = 20;
 const expansionWaveBonusesSmall = [100,90,80,70,60,50,40,30,20,10,5];
 const expansionWaveBonusesLarge = [1350,1260,1170,1103,1035,990,945,878,810,743,675,608,540,473,405,338,270,216,162,117,72];
