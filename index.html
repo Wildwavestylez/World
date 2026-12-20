@@ -1270,6 +1270,21 @@ function sellGarageVehicle(id) {
     renderGaragePanel();
     renderWallet();
 }
+function applyVehicleDeploymentChange(vehicle) {
+    // Deploying starts from the garage, not from wherever the vehicle
+    // was last parked in the field, so drop its saved field position.
+    // Parking keeps the position: the vehicle finishes its current
+    // segment and drives home under its own power.
+    if (vehicle.deployed) {
+        try {
+            const saved = JSON.parse(localStorage.getItem("worldRoadVehiclePositions") || "{}") || {};
+            delete saved[String(vehicle.id)];
+            localStorage.setItem("worldRoadVehiclePositions", JSON.stringify(saved));
+        } catch (_) {}
+    }
+    if (window.WorldRoads && typeof window.WorldRoads.refreshVehicleAutomation === "function")
+        window.WorldRoads.refreshVehicleAutomation();
+}
 function toggleLiazDeployment(id) {
     const vehicle = baseState && baseState.liazVehicles.find(v => v.id === id);
     if (!vehicle) return;
@@ -1278,6 +1293,7 @@ function toggleLiazDeployment(id) {
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState();
     renderGaragePanel();
+    applyVehicleDeploymentChange(vehicle);
 }
 function deployLiaz() {
     if (!baseState || !baseState.liazVehicles.length) return;
@@ -1286,6 +1302,7 @@ function deployLiaz() {
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState();
     renderGaragePanel();
+    baseState.liazVehicles.forEach(applyVehicleDeploymentChange);
 }
 function buyFinisher() {
     if (!baseState) return;
@@ -1305,6 +1322,7 @@ function toggleFinisherDeployment(id) {
     vehicle.deployed = !vehicle.deployed;
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState(); renderGaragePanel();
+    applyVehicleDeploymentChange(vehicle);
 }
 function buyModernFinisher() {
     if (!baseState) return;
@@ -1324,6 +1342,7 @@ function toggleModernFinisherDeployment(id) {
     vehicle.deployed = !vehicle.deployed;
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState(); renderGaragePanel();
+    applyVehicleDeploymentChange(vehicle);
 }
 function buyGarageUpgrade() {
     if (!baseState) return;
@@ -1986,8 +2005,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20261219-9"></script>
-<script src="./electrical-network.js?v=20261219-9"></script>
+<script src="./settlements.js?v=20261220-1"></script>
+<script src="./electrical-network.js?v=20261220-1"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -1995,9 +2014,9 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20261219-9"></script>
-<script src="./scrap-system.js?v=20261219-9"></script>
-<script src="./electrician-felicia.js?v=20261219-9"></script>
-<script src="./electrician-powerline-truck.js?v=20261219-9"></script>
+<script src="./road-loader.js?v=20261220-1"></script>
+<script src="./scrap-system.js?v=20261220-1"></script>
+<script src="./electrician-felicia.js?v=20261220-1"></script>
+<script src="./electrician-powerline-truck.js?v=20261220-1"></script>
 </body>
 </html>

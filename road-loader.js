@@ -840,6 +840,72 @@
         maintenanceCycle();
     }
 
+    // Drive a maintenance vehicle back to the garage under its own power
+    // and only then take it off the map. Parking used to just flip the
+    // deployed flag: the marker vanished (or the vehicle kept working)
+    // and the saved position made it look teleported after a refresh.
+    async function driveVehicleHome(vehicleId, animateFn, positions, markers) {
+        const position = positions.get(vehicleId) || readSavedVehiclePosition(vehicleId);
+        const marker = markers.get(vehicleId);
+        if (!position) {
+            if (marker) { map.removeLayer(marker); markers.delete(vehicleId); }
+            return true;
+        }
+        if (!baseState || !Array.isArray(baseState.coordinates) || roadGraph.size === 0) return false;
+        const base = nearestGraphNode(baseState.coordinates);
+        const origin = nearestGraphNode(position);
+        if (!base || !origin) return false;
+        const home = withOffroadStart(
+            withOffroadEnd(shortestPath(origin.node.key, base.node.key), baseState.coordinates),
+            position);
+        if (!home) return false;
+        await animateFn(home, vehicleId);
+        positions.delete(vehicleId);
+        clearVehiclePosition(vehicleId);
+        const arrivedMarker = markers.get(vehicleId);
+        if (arrivedMarker) { map.removeLayer(arrivedMarker); markers.delete(vehicleId); }
+        return true;
+    }
+
+    function getAllVehicleIds(collection) {
+        try {
+            const state = JSON.parse(localStorage.getItem("worldBaseState") || "null");
+            return state && Array.isArray(state[collection])
+                ? state[collection].filter(v => v && v.id).map(v => String(v.id)) : [];
+        } catch (_) { return []; }
+    }
+
+    // Reconcile automation timers with deployment state. A vehicle sent
+    // to the garage keeps its timer until it has driven home; a vehicle
+    // deployed from the garage appears at the garage immediately and
+    // starts looking for work without waiting for a refresh.
+    function reconcileVehicleAutomation(activeIds, allIds, timers, positions, markers, cycleFn, renderFn) {
+        const active = new Set(activeIds);
+        for (const [id, timer] of Array.from(timers)) {
+            if (active.has(id)) continue;
+            const returning = positions.has(id) || readSavedVehiclePosition(id);
+            if (returning) { cycleFn(id); continue; }
+            clearInterval(timer);
+            timers.delete(id);
+            const marker = markers.get(id);
+            if (marker) { map.removeLayer(marker); markers.delete(id); }
+            positions.delete(id);
+        }
+        for (const id of allIds) {
+            if (timers.has(id)) continue;
+            const savedPosition = readSavedVehiclePosition(id);
+            if (!active.has(id) && !savedPosition) continue;
+            if (savedPosition) {
+                positions.set(id, savedPosition);
+                renderFn([savedPosition[1], savedPosition[0]], id);
+            } else if (baseState && Array.isArray(baseState.coordinates)) {
+                renderFn([baseState.coordinates[1], baseState.coordinates[0]], id);
+            }
+            timers.set(id, setInterval(() => cycleFn(id), VEHICLE_POLL_MS));
+            cycleFn(id);
+        }
+    }
+
     function renderLiazMarker(point, vehicleId) {
         const icon = L.divIcon({
             className: "maintenance-liaz-marker",
@@ -909,11 +975,19 @@
     }
 
     async function liazCycle(vehicleId) {
-        if (liazBusy.has(vehicleId) || !getDeployedLiazIds().includes(vehicleId) ||
+        const deployed = getDeployedLiazIds().includes(vehicleId);
+        const knownPosition = liazPositions.get(vehicleId) || readSavedVehiclePosition(vehicleId);
+        if (liazBusy.has(vehicleId) || (!deployed && !knownPosition) ||
             !baseState || !Array.isArray(baseState.coordinates) || roadGraph.size === 0) return;
         liazBusy.add(vehicleId);
         let claimedId = null;
         try {
+            if (!deployed) {
+                updateLiazPanel(vehicleId, "vrací se do garáže", "Dokončil úkol a jede po vlastní ose do garáže.");
+                if (await driveVehicleHome(vehicleId, animateLiazAlong, liazPositions, liazMarkers))
+                    updateLiazPanel(vehicleId, "v garáži", "Zaparkováno v garáži.");
+                return;
+            }
             const base = nearestGraphNode(baseState.coordinates);
             if (!base) { updateLiazPanel(vehicleId, "čeká", "V okolí základny zatím není silniční síť."); return; }
             const position = liazPositions.get(vehicleId) || readSavedVehiclePosition(vehicleId) || null;
@@ -922,15 +996,9 @@
             if (!origin) return;
             const preferredBearing = preferredFleetBearing(vehicleId, true);
             const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
+            if (job) job.path = withOffroadStart(job.path, position || baseState.coordinates);
             if (!job) {
-                if (position) {
-                    const home = withOffroadEnd(shortestPath(origin.node.key, base.node.key), baseState.coordinates);
-                    if (home) await animateLiazAlong(home, vehicleId);
-                    liazPositions.delete(vehicleId);
-                    clearVehiclePosition(vehicleId);
-                    const marker = liazMarkers.get(vehicleId);
-                    if (marker) { map.removeLayer(marker); liazMarkers.delete(vehicleId); }
-                }
+                if (position) await driveVehicleHome(vehicleId, animateLiazAlong, liazPositions, liazMarkers);
                 updateLiazPanel(vehicleId, "v základně", "V dostupné síti není žádný volný červený úsek.");
                 return;
             }
@@ -945,12 +1013,21 @@
             const wallet = typeof window.getWorldWalletBalance === "function" ? window.getWorldWalletBalance() : 0;
             if (wallet + 1e-8 < cost || typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(cost)) {
                 updateLiazPanel(vehicleId, "bez práce – nedostatek peněz", "Oprava stojí " + cost.toFixed(2) + " Kč.");
+                if (!getDeployedLiazIds().includes(vehicleId))
+                    await driveVehicleHome(vehicleId, animateLiazAlong, liazPositions, liazMarkers);
                 return;
             }
             updateLiazPanel(vehicleId, "opravuje silnici", "Provizorní oprava úseku " + Math.round(job.segment.lengthM) + " m · " + cost.toFixed(2) + " Kč.");
             await new Promise(resolve => setTimeout(resolve, LIAZ_REPAIR_DURATION_MS));
             await saveSegmentState(job.segment.id, "orange");
             updateLiazPanel(vehicleId, "hotovo", "Úsek změněn na oranžový. Hledám další práci.");
+            // Sent to the garage while working: finish this segment first,
+            // then drive home in the same cycle.
+            if (!getDeployedLiazIds().includes(vehicleId)) {
+                updateLiazPanel(vehicleId, "vrací se do garáže", "Úsek dokončen, jede po vlastní ose do garáže.");
+                if (await driveVehicleHome(vehicleId, animateLiazAlong, liazPositions, liazMarkers))
+                    updateLiazPanel(vehicleId, "v garáži", "Zaparkováno v garáži.");
+            }
         } catch (error) {
             console.warn("Údržba " + vehicleId + " selhala:", error);
             updateLiazPanel(vehicleId, "čeká", "Navigační chyba: " + (error.message || "neznámá chyba"));
@@ -961,23 +1038,8 @@
     }
 
     function startLiazAutomation() {
-        const activeIds = new Set(getDeployedLiazIds());
-        for (const [id, timer] of liazTimers) {
-            if (!activeIds.has(id)) {
-                clearInterval(timer);
-                liazTimers.delete(id);
-                const marker = liazMarkers.get(id);
-                if (marker) { map.removeLayer(marker); liazMarkers.delete(id); }
-                liazPositions.delete(id);
-            }
-        }
-        for (const id of activeIds) {
-            if (liazTimers.has(id)) continue;
-            const savedPosition = readSavedVehiclePosition(id);
-            if (savedPosition) { liazPositions.set(id, savedPosition); renderLiazMarker([savedPosition[1], savedPosition[0]], id); }
-            liazTimers.set(id, setInterval(() => liazCycle(id), VEHICLE_POLL_MS));
-            liazCycle(id);
-        }
+        reconcileVehicleAutomation(getDeployedLiazIds(), getAllVehicleIds("liazVehicles"),
+            liazTimers, liazPositions, liazMarkers, liazCycle, renderLiazMarker);
     }
 
 
@@ -999,9 +1061,12 @@
         catch(_){return [];}
     }
     async function finisherCycle(vehicleId) {
-        if(finisherBusy.has(vehicleId)||!getDeployedFinisherIds().includes(vehicleId)||!baseState||!Array.isArray(baseState.coordinates)||roadGraph.size===0)return;
+        const deployed=getDeployedFinisherIds().includes(vehicleId);
+        const knownPosition=finisherPositions.get(vehicleId)||readSavedVehiclePosition(vehicleId);
+        if(finisherBusy.has(vehicleId)||(!deployed&&!knownPosition)||!baseState||!Array.isArray(baseState.coordinates)||roadGraph.size===0)return;
         finisherBusy.add(vehicleId);let claimedId=null;
         try{
+            if(!deployed){await driveVehicleHome(vehicleId,animateFinisherAlong,finisherPositions,finisherMarkers);return;}
             const base=nearestGraphNode(baseState.coordinates);if(!base)return;
             const position=finisherPositions.get(vehicleId)||readSavedVehiclePosition(vehicleId)||null;if(position)finisherPositions.set(vehicleId,position);const origin=position?nearestGraphNode(position):base;if(!origin)return;
             const activeIds=getDeployedFinisherIds().slice().sort();
@@ -1009,9 +1074,8 @@
             const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
             const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing);
             if(job)job.path=withOffroadStart(job.path,position||baseState.coordinates);
-            if(job)job.path=withOffroadStart(job.path,position||baseState.coordinates);
             if(!job){
-                if(position){const home=withOffroadEnd(shortestPath(origin.node.key,base.node.key),baseState.coordinates);if(home)await animateFinisherAlong(home,vehicleId);finisherPositions.delete(vehicleId);clearVehiclePosition(vehicleId);const marker=finisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);finisherMarkers.delete(vehicleId);}}
+                if(position)await driveVehicleHome(vehicleId,animateFinisherAlong,finisherPositions,finisherMarkers);
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
@@ -1020,16 +1084,17 @@
             finisherPositions.set(vehicleId,[job.target.point[1],job.target.point[0]]);
             const cost=Math.max(1,Math.ceil(job.segment.lengthM/SEGMENT_LENGTH_M*FINISHER_COST_PER_200M));
             const wallet=typeof window.getWorldWalletBalance==="function"?window.getWorldWalletBalance():0;
-            if(wallet+1e-8<cost||typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(cost)){console.info("Finišer čeká na finance; potřebuje "+cost+" Kč.");return;}
+            if(wallet+1e-8<cost||typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(cost)){console.info("Finišer čeká na finance; potřebuje "+cost+" Kč.");if(!getDeployedFinisherIds().includes(vehicleId))await driveVehicleHome(vehicleId,animateFinisherAlong,finisherPositions,finisherMarkers);return;}
             await new Promise(resolve=>setTimeout(resolve,FINISHER_WORK_DURATION_MS));
             await saveSegmentState(job.segment.id,"green");
+            // Sent to the garage while working: finish this segment, then drive home.
+            if(!getDeployedFinisherIds().includes(vehicleId))await driveVehicleHome(vehicleId,animateFinisherAlong,finisherPositions,finisherMarkers);
         }catch(error){console.warn("Práce finišeru "+vehicleId+" selhala:",error);}
         finally{if(claimedId)claimedSegments.delete(claimedId);finisherBusy.delete(vehicleId);}
     }
     function startFinisherAutomation() {
-        const activeIds=new Set(getDeployedFinisherIds());
-        for(const [id,timer] of finisherTimers){if(!activeIds.has(id)){clearInterval(timer);finisherTimers.delete(id);const marker=finisherMarkers.get(id);if(marker){map.removeLayer(marker);finisherMarkers.delete(id);}finisherPositions.delete(id);}}
-        for(const id of activeIds){if(finisherTimers.has(id))continue;const savedPosition=readSavedVehiclePosition(id);if(savedPosition){finisherPositions.set(id,savedPosition);renderFinisherMarker([savedPosition[1],savedPosition[0]],id);}finisherTimers.set(id,setInterval(()=>finisherCycle(id),VEHICLE_POLL_MS));finisherCycle(id);}
+        reconcileVehicleAutomation(getDeployedFinisherIds(),getAllVehicleIds("finisherVehicles"),
+            finisherTimers,finisherPositions,finisherMarkers,finisherCycle,renderFinisherMarker);
     }
 
     function renderModernFinisherMarker(point, vehicleId) {
@@ -1050,17 +1115,21 @@
         catch(_){return [];}
     }
     async function modernFinisherCycle(vehicleId) {
-        if(modernFinisherBusy.has(vehicleId)||!getDeployedModernFinisherIds().includes(vehicleId)||!baseState||!Array.isArray(baseState.coordinates)||roadGraph.size===0)return;
+        const deployed=getDeployedModernFinisherIds().includes(vehicleId);
+        const knownPosition=modernFinisherPositions.get(vehicleId)||readSavedVehiclePosition(vehicleId);
+        if(modernFinisherBusy.has(vehicleId)||(!deployed&&!knownPosition)||!baseState||!Array.isArray(baseState.coordinates)||roadGraph.size===0)return;
         modernFinisherBusy.add(vehicleId);let claimedId=null;
         try{
+            if(!deployed){await driveVehicleHome(vehicleId,animateModernFinisherAlong,modernFinisherPositions,modernFinisherMarkers);return;}
             const base=nearestGraphNode(baseState.coordinates);if(!base)return;
             const position=modernFinisherPositions.get(vehicleId)||readSavedVehiclePosition(vehicleId)||null;if(position)modernFinisherPositions.set(vehicleId,position);const origin=position?nearestGraphNode(position):base;if(!origin)return;
             const activeIds=getDeployedFinisherIds().slice().sort();
             const fleetIndex=activeIds.indexOf(vehicleId);
             const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
             const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing);
+            if(job)job.path=withOffroadStart(job.path,position||baseState.coordinates);
             if(!job){
-                if(position){const home=withOffroadEnd(shortestPath(origin.node.key,base.node.key),baseState.coordinates);if(home)await animateModernFinisherAlong(home,vehicleId);modernFinisherPositions.delete(vehicleId);clearVehiclePosition(vehicleId);const marker=modernFinisherMarkers.get(vehicleId);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(vehicleId);}}
+                if(position)await driveVehicleHome(vehicleId,animateModernFinisherAlong,modernFinisherPositions,modernFinisherMarkers);
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
@@ -1069,16 +1138,17 @@
             modernFinisherPositions.set(vehicleId,[job.target.point[1],job.target.point[0]]);
             const cost=Math.max(1,Math.ceil(job.segment.lengthM/SEGMENT_LENGTH_M*MODERN_FINISHER_COST_PER_200M));
             const wallet=typeof window.getWorldWalletBalance==="function"?window.getWorldWalletBalance():0;
-            if(wallet+1e-8<cost||typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(cost)){console.info("Finišer čeká na finance; potřebuje "+cost+" Kč.");return;}
+            if(wallet+1e-8<cost||typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(cost)){console.info("Finišer čeká na finance; potřebuje "+cost+" Kč.");if(!getDeployedModernFinisherIds().includes(vehicleId))await driveVehicleHome(vehicleId,animateModernFinisherAlong,modernFinisherPositions,modernFinisherMarkers);return;}
             await new Promise(resolve=>setTimeout(resolve,MODERN_FINISHER_WORK_DURATION_MS));
             await saveSegmentState(job.segment.id,"green");
+            // Sent to the garage while working: finish this segment, then drive home.
+            if(!getDeployedModernFinisherIds().includes(vehicleId))await driveVehicleHome(vehicleId,animateModernFinisherAlong,modernFinisherPositions,modernFinisherMarkers);
         }catch(error){console.warn("Práce finišeru "+vehicleId+" selhala:",error);}
         finally{if(claimedId)claimedSegments.delete(claimedId);modernFinisherBusy.delete(vehicleId);}
     }
     function startModernFinisherAutomation() {
-        const activeIds=new Set(getDeployedModernFinisherIds());
-        for(const [id,timer] of modernFinisherTimers){if(!activeIds.has(id)){clearInterval(timer);modernFinisherTimers.delete(id);const marker=modernFinisherMarkers.get(id);if(marker){map.removeLayer(marker);modernFinisherMarkers.delete(id);}modernFinisherPositions.delete(id);}}
-        for(const id of activeIds){if(modernFinisherTimers.has(id))continue;const savedPosition=readSavedVehiclePosition(id);if(savedPosition){modernFinisherPositions.set(id,savedPosition);renderModernFinisherMarker([savedPosition[1],savedPosition[0]],id);}modernFinisherTimers.set(id,setInterval(()=>modernFinisherCycle(id),VEHICLE_POLL_MS));modernFinisherCycle(id);}
+        reconcileVehicleAutomation(getDeployedModernFinisherIds(),getAllVehicleIds("modernFinisherVehicles"),
+            modernFinisherTimers,modernFinisherPositions,modernFinisherMarkers,modernFinisherCycle,renderModernFinisherMarker);
     }
 
     function updateStatus(message, warning) {
@@ -1269,6 +1339,13 @@
             vehicleTimer = null;
             vehicleBusy = false;
             if (vehicleMarker) { map.removeLayer(vehicleMarker); vehicleMarker = null; }
+        },
+        // Called right after a Zaparkovat/Nasadit toggle so the vehicle
+        // reacts immediately instead of on the next poll or after refresh.
+        refreshVehicleAutomation() {
+            startLiazAutomation();
+            startFinisherAutomation();
+            startModernFinisherAutomation();
         },
         getSegments() { return Array.from(segmentObjects.values()).map(segment => ({ id: segment.id, highway: segment.highway, coordinates: segment.coordinates.map(point => point.slice()), lengthM: segment.lengthM, condition: segmentStates.get(segment.id) || "red" })); },
         getRoute(from, to) {
