@@ -4,11 +4,12 @@
 
   const BASE_KEY = "worldElectricianBaseState";
   const WAREHOUSE_KEY = "worldElectricianWarehouseState";
-  const VEHICLE_ID = "electrician-powerline-truck-1";
+  const states = new Map();
+  const stateFor = id => { if (!states.has(id)) states.set(id, { busy:false, marker:null, position:null, timer:null }); return states.get(id); };
   const POLL_MS = 7000;
   const CARGO_CAPACITY = 10;
   const PARKED_VISUAL_OFFSET = 0.00012;
-  let busy = false, marker = null, position = null, timer = null;
+
 
   const readJson = key => {
     try { return JSON.parse(localStorage.getItem(key) || "null"); }
@@ -19,15 +20,15 @@
     version: 1, ironScrapKg: 0, electricalScrapKg: 0,
     transformerParts: 0, powerLineParts: 0
   }, readJson(WAREHOUSE_KEY) || {});
-  function getVehicle(base) {
+  function getVehicle(base, id) {
     return base && Array.isArray(base.vehicles)
-      ? base.vehicles.find(item => item && item.type === "powerline-truck" && item.purchased === true) || null
+      ? base.vehicles.find(item => item && item.type === "powerline-truck" && item.id === id && item.purchased === true) || null
       : null;
   }
-  function saveVehicle(status, task) {
+  function saveVehicle(status, task, id) {
     const base = readBase();
     if (!base || !Array.isArray(base.vehicles)) return;
-    const vehicle = base.vehicles.find(item => item && item.type === "powerline-truck");
+    const vehicle = base.vehicles.find(item => item && item.type === "powerline-truck" && item.id === id);
     if (!vehicle) return;
     const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
     vehicle.cargoParts = carried;
@@ -41,28 +42,30 @@
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
     }[ch]));
   }
-  function cargoCount() {
-    const vehicle = getVehicle(readBase());
+  function cargoCount(id) {
+    const vehicle = getVehicle(readBase(), id);
     return Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle && vehicle.cargoParts) || 0)));
   }
-  function updateMarkerPopup(status, task) {
-    if (!marker) return;
-    marker.setPopupContent(
+  function updateMarkerPopup(status, task, id) {
+    const state = stateFor(id);
+    if (!state.marker) return;
+    state.marker.setPopupContent(
       "<b>🚛 Servisní auto – opravy elektrického vedení</b><br>" +
       "Stav: " + escapeHtml(status) + "<br>" +
-      "Součástky v nákladu: <b>" + cargoCount() + "/" + CARGO_CAPACITY + " ks</b><br>" +
+      "Součástky v nákladu: <b>" + cargoCount(id) + "/" + CARGO_CAPACITY + " ks</b><br>" +
       escapeHtml(task || "")
     );
   }
-  function show(status, task) {
+  function show(status, task, id) {
     const a = document.getElementById("electricianPowerLineTruckStatus");
     const b = document.getElementById("electricianPowerLineTruckTask");
     if (a) a.textContent = "🚛 Servisní auto vedení: " + status;
     if (b) b.textContent = (task || "") + " · Součástky v nákladu: " + cargoCount() + "/" + CARGO_CAPACITY + " ks.";
-    saveVehicle(status, task);
-    updateMarkerPopup(status, task);
+    saveVehicle(status, task, id);
+    updateMarkerPopup(status, task, id);
   }
-  function renderVehicle(point, parked = false) {
+  function renderVehicle(point, parked = false, id) {
+    const state = stateFor(id);
     const displayPoint = parked
       ? [point[0] + PARKED_VISUAL_OFFSET, point[1] + PARKED_VISUAL_OFFSET]
       : point;
@@ -71,15 +74,15 @@
       html: '<div style="font-size:30px;line-height:34px;text-shadow:0 1px 3px #fff,1px 1px 3px #fff">🚛⚡</div>',
       iconSize: [44, 38], iconAnchor: [22, 19]
     });
-    if (!marker) {
-      marker = L.marker([displayPoint[1], displayPoint[0]], {
+    if (!state.marker) {
+      state.marker = L.marker([displayPoint[1], displayPoint[0]], {
         icon, interactive: true, zIndexOffset: 1160, title: "Servisní auto elektrického vedení"
       });
-      marker.bindPopup("<b>🚛 Servisní auto – opravy elektrického vedení</b>");
-    } else marker.setLatLng([displayPoint[1], displayPoint[0]]);
+      state.marker.bindPopup("<b>🚛 Servisní auto – opravy elektrického vedení</b>");
+    } else state.marker.setLatLng([displayPoint[1], displayPoint[0]]);
     // Attach defensively after map initialization and reattach if another
     // map layer refresh detached the live vehicle marker.
-    if (typeof map !== "undefined" && map && !map.hasLayer(marker)) marker.addTo(map);
+    if (typeof map !== "undefined" && map && !map.hasLayer(state.marker)) state.marker.addTo(map);
   }
   function distance(a, b) {
     const rad = x => x * Math.PI / 180;
@@ -88,7 +91,7 @@
     const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
     return 6371008.8 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
   }
-  async function animate(route) {
+  async function animate(route, id) {
     const coords = route && route.coordinates;
     if (!Array.isArray(coords) || coords.length < 2) return false;
     for (let i = 1; i < coords.length; i++) {
@@ -104,7 +107,7 @@
           renderVehicle([
             from[0] + (to[0] - from[0]) * t,
             from[1] + (to[1] - from[1]) * t
-          ]);
+          ], false, id);
           if (t < 1) requestAnimationFrame(frame);
           else resolve();
         }
@@ -141,8 +144,8 @@
     candidates.sort((a, b) => a.route.distanceM - b.route.distanceM);
     return candidates;
   }
-  function loadCargoAtBase(base) {
-    const vehicle = getVehicle(base);
+  function loadCargoAtBase(base, id) {
+    const vehicle = getVehicle(base, id);
     if (!vehicle) return 0;
     const warehouse = readWarehouse();
     const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
@@ -168,33 +171,35 @@
       '<div>⚡ Součástky pro opravu transformátorů: <b>' + fmt(stock.transformerParts) + ' ks</b></div>' +
       '<div>🛠️ Součástky pro opravu elektrického vedení: <b>' + fmt(stock.powerLineParts) + ' ks</b></div>';
   }
-  async function returnHome(basePoint, fromPoint, completedTask) {
+  async function returnHome(basePoint, fromPoint, completedTask, id) {
+    const state = stateFor(id);
     const route = routeBetween(fromPoint, basePoint);
     if (!route) {
       show("čeká na cestu zpět", "Silniční síť zatím neobsahuje průjezdnou trasu k základně.");
       return false;
     }
     show("vrací se na základnu", (completedTask ? completedTask + " " : "Oprava dokončena. ") + "Servisní auto jede zpět do areálu.");
-    await animate(route);
-    position = null;
-    renderVehicle([basePoint[1], basePoint[0]], true);
+    await animate(route, id);
+    state.position = null;
+    renderVehicle([basePoint[1], basePoint[0]], true, id);
     show("zaparkované na základně", (completedTask ? completedTask + " " : "") + "Čeká na další poruchu elektrického vedení.");
     return true;
   }
-  async function serviceCycle() {
-    if (busy || !window.WorldRoads || !window.WorldElectricalNetwork) return;
+  async function serviceCycle(id) {
+    const state = stateFor(id);
+    if (state.busy || !window.WorldRoads || !window.WorldElectricalNetwork) return;
     const base = readBase();
     if (!base || !Array.isArray(base.coordinates) || base.coordinates.length < 2) return;
     const vehicle = getVehicle(base);
     if (!vehicle) return;
-    busy = true;
+    state.busy = true;
     const basePoint = base.coordinates.slice(0, 2).map(Number);
     try {
       const currentBase = readBase();
-      const currentVehicle = getVehicle(currentBase);
+      const currentVehicle = getVehicle(currentBase, id);
       let cargoParts = Math.max(0, Math.min(CARGO_CAPACITY,
         Math.floor(Number(currentVehicle && currentVehicle.cargoParts) || 0)));
-      const currentPoint = position ? position.slice() : basePoint.slice();
+      const currentPoint = state.position ? state.position.slice() : basePoint.slice();
       const warehouseBeforeDispatch = readWarehouse();
       const availableForDispatch = cargoParts +
         Math.max(0, Math.floor(Number(warehouseBeforeDispatch.powerLineParts) || 0));
@@ -203,7 +208,7 @@
         Math.min(CARGO_CAPACITY, availableForDispatch));
       if (!candidates.length) {
         updateWarehouseDisplay();
-        if (position) await returnHome(basePoint, position);
+        if (state.state.position) await returnHome(basePoint, position);
         else {
           renderVehicle([basePoint[1], basePoint[0]], true);
           show("zaparkované na základně", cargoParts < 1
@@ -224,7 +229,7 @@
         return;
       }
       if (!position && job.parts > cargoParts) {
-        cargoParts = loadCargoAtBase(base);
+        cargoParts = loadCargoAtBase(base, id);
         updateWarehouseDisplay();
       }
       if (cargoParts < job.parts) {
@@ -236,11 +241,11 @@
 
       show("na cestě", target.lineFaultLabel + " · " + (job.route.distanceM / 1000).toFixed(2) +
         " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
-      if (!await animate(job.route)) throw new Error("Trasa k poruše vedení není průjezdná.");
-      position = job.point.slice();
+      if (!await animate(job.route, id)) throw new Error("Trasa k poruše vedení není průjezdná.");
+      state.position = job.point.slice();
 
       const latestBase = readBase();
-      const latestVehicle = getVehicle(latestBase);
+      const latestVehicle = getVehicle(latestBase, id);
       if (!latestVehicle || Number(latestVehicle.cargoParts) < job.parts) {
         show("čeká na součástky", "V kufru není dost součástek. Servisní auto se vrací na základnu.");
         await returnHome(basePoint, position);
@@ -256,7 +261,7 @@
       show("opravuje vedení", target.lineFaultLabel + " · " + job.seconds + " s · spotřeba " +
         job.parts + " ks · kufr " + latestVehicle.cargoParts + "/" + CARGO_CAPACITY + ".");
       await new Promise(resolve => setTimeout(resolve, job.seconds * 1000));
-      const result = await window.WorldElectricalNetwork.repairPowerLine(target.id, VEHICLE_ID);
+      const result = await window.WorldElectricalNetwork.repairPowerLine(target.id, id);
       if (!result || !result.success) {
         show("oprava se nezdařila", "Stav vedení se změnil. Součástky zůstaly v kufru.");
         await returnHome(basePoint, position);
@@ -280,29 +285,30 @@
         try { await returnHome(basePoint, position); } catch (_) {}
       }
     } finally {
-      busy = false;
+      state.busy = false;
     }
   }
   function init() {
     const base = readBase();
-    const owned = base && Array.isArray(base.vehicles) &&
-      base.vehicles.some(vehicle => vehicle && vehicle.type === "powerline-truck" && vehicle.purchased === true);
-    if (owned && Array.isArray(base.coordinates)) {
-      renderVehicle([base.coordinates[1], base.coordinates[0]]);
-      show("zaparkované na základně", "Servisní auto je připravené. Kapacita 10 součástek pro elektrické vedení.");
-      if (!timer) {
-        timer = setInterval(serviceCycle, POLL_MS);
-        serviceCycle();
-      }
-    } else {
-      if (marker && typeof map !== "undefined") { map.removeLayer(marker); marker = null; }
-      if (timer) { clearInterval(timer); timer = null; }
+    const owned = base && Array.isArray(base.vehicles) ? base.vehicles.filter(v => v && v.type === "powerline-truck" && v.purchased === true) : [];
+    const active = new Set(owned.map(v => v.id));
+    for (const [id, st] of states) if (!active.has(id)) {
+      if (st.timer) clearInterval(st.timer);
+      if (st.marker && typeof map !== "undefined" && map.hasLayer(st.marker)) map.removeLayer(st.marker);
+      states.delete(id);
     }
+    owned.forEach(v => {
+      const id = v.id, st = stateFor(id);
+      if (!Array.isArray(base.coordinates)) return;
+      renderVehicle([base.coordinates[1], base.coordinates[0]], true, id);
+      show("zaparkované na základně", "Servisní auto je připravené. Kapacita 10 součástek pro elektrické vedení.", id);
+      if (!st.timer) { st.timer = setInterval(() => serviceCycle(id), POLL_MS); serviceCycle(id); }
+    });
   }
   window.WorldElectricianPowerLineTruck = {
-    run: serviceCycle,
+    run: () => Array.from(states.keys()).forEach(id => serviceCycle(id)),
     refresh: init,
-    getStatus: () => ({ busy, position: position && position.slice(), capacity: CARGO_CAPACITY })
+    getStatus: () => Array.from(states.entries()).map(([id, st]) => ({ id, busy: st.busy, position: st.position && st.position.slice(), capacity: CARGO_CAPACITY }))
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
   else init();
@@ -310,7 +316,6 @@
     const base = readBase();
     const owned = base && Array.isArray(base.vehicles) &&
       base.vehicles.some(vehicle => vehicle && vehicle.type === "powerline-truck" && vehicle.purchased === true);
-    if (owned && !timer) init();
-    else if (!owned && timer) init();
+    if (owned || states.size) init();
   }, 5000);
 })();
