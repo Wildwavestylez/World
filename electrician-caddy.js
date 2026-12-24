@@ -93,6 +93,17 @@
     const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
     return 6371008.8 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
   }
+  const jobClaims = () => window.__worldJobClaims || (window.__worldJobClaims = {});
+  function territoryPenalty(kind, myId, pointLonLat) {
+    const claims = jobClaims()[kind] || {};
+    for (const [id, claim] of Object.entries(claims)) {
+      if (id !== myId && Date.now() - claim.at < 1800000 && distance(pointLonLat, claim.point) < 10000) return 25000;
+    }
+    return 0;
+  }
+  function claimJob(kind, myId, pointLonLat) {
+    (jobClaims()[kind] = jobClaims()[kind] || {})[myId] = { point: pointLonLat, at: Date.now() };
+  }
   async function animate(route, id) {
     const coords = route && route.coordinates;
     if (!Array.isArray(coords) || coords.length < 2) return false;
@@ -122,7 +133,7 @@
     // WorldRoads.getRoute accepts [lat, lon] locations, as used by Felicia.
     return window.WorldRoads.getRoute(fromLatLon, toLatLon);
   }
-  function candidatesFor(basePoint, electricalState, cargoParts) {
+  function candidatesFor(basePoint, electricalState, cargoParts, myId) {
     const candidates = [];
     for (const settlement of electricalState.settlements || []) {
       const transformer = settlement.transformer;
@@ -140,7 +151,7 @@
         seconds: repairClass === "major" ? 180 : repairClass === "medium" ? 60 : 10,
         cost: REPAIR_COSTS[repairClass], label: REPAIR_LABELS[repairClass] });
     }
-    candidates.sort((a, b) => a.route.distanceM - b.route.distanceM);
+    candidates.sort((a, b) => (a.route.distanceM + territoryPenalty("transformer", myId, [a.settlement.coordinates[1], a.settlement.coordinates[0]])) - (b.route.distanceM + territoryPenalty("transformer", myId, [b.settlement.coordinates[1], b.settlement.coordinates[0]])));
     return candidates;
   }
   function loadCargoAtBase(base, id) {
@@ -207,7 +218,7 @@
         show("čeká", "Čekám na načtení trafostanic a elektrické sítě.", id); return;
       }
       const candidates = candidatesFor(currentPoint, electricalState,
-        Math.min(CARGO_CAPACITY, availableForDispatch));
+        Math.min(CARGO_CAPACITY, availableForDispatch), id);
       if (!candidates.length) {
         updateWarehouseDisplay();
         if (state.position) await returnHome(basePoint, state.position, undefined, id);
@@ -246,6 +257,7 @@
       }
       show("na cestě", "Jede k trafostanici " + target.name + " · " + job.label + " oprava · " + (job.route.distanceM / 1000).toFixed(2) +
         " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".", id);
+      claimJob("transformer", id, [target.coordinates[1], target.coordinates[0]]);
       if (!await animate(job.route, id)) throw new Error("Trasa k trafostanici není průjezdná.");
       state.position = target.coordinates.slice(0, 2).map(Number);
 

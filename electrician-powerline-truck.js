@@ -91,6 +91,17 @@
     const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
     return 6371008.8 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
   }
+  const jobClaims = () => window.__worldJobClaims || (window.__worldJobClaims = {});
+  function territoryPenalty(kind, myId, pointLonLat) {
+    const claims = jobClaims()[kind] || {};
+    for (const [id, claim] of Object.entries(claims)) {
+      if (id !== myId && Date.now() - claim.at < 1800000 && distance(pointLonLat, claim.point) < 10000) return 25000;
+    }
+    return 0;
+  }
+  function claimJob(kind, myId, pointLonLat) {
+    (jobClaims()[kind] = jobClaims()[kind] || {})[myId] = { point: pointLonLat, at: Date.now() };
+  }
   async function animate(route, id) {
     const coords = route && route.coordinates;
     if (!Array.isArray(coords) || coords.length < 2) return false;
@@ -130,7 +141,7 @@
     ];
     return null;
   }
-  function candidatesFor(basePoint, jobs, cargoParts) {
+  function candidatesFor(basePoint, jobs, cargoParts, myId) {
     const candidates = [];
     for (const edge of jobs || []) {
       const parts = Math.max(0, Math.floor(Number(edge.lineSpareParts) || 0));
@@ -141,7 +152,7 @@
       if (!route || !Number.isFinite(route.distanceM)) continue;
       candidates.push({ edge, point, route, parts, seconds });
     }
-    candidates.sort((a, b) => a.route.distanceM - b.route.distanceM);
+    candidates.sort((a, b) => (a.route.distanceM + territoryPenalty("powerline", myId, [a.point[1], a.point[0]])) - (b.route.distanceM + territoryPenalty("powerline", myId, [b.point[1], b.point[0]])));
     return candidates;
   }
   function loadCargoAtBase(base, id) {
@@ -205,7 +216,7 @@
         Math.max(0, Math.floor(Number(warehouseBeforeDispatch.powerLineParts) || 0));
       const jobs = window.WorldElectricalNetwork.getPowerLineRepairJobs();
       const candidates = candidatesFor(currentPoint, jobs,
-        Math.min(CARGO_CAPACITY, availableForDispatch));
+        Math.min(CARGO_CAPACITY, availableForDispatch), id);
       if (!candidates.length) {
         updateWarehouseDisplay();
         if (state.position) await returnHome(basePoint, state.position, undefined, id);
@@ -241,6 +252,7 @@
 
       show("na cestě", ([target.fromName,target.toName].filter(Boolean).join(" → ")||"Úsek vedení") + " · " + target.lineFaultLabel + " · " + (job.route.distanceM / 1000).toFixed(2) +
         " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".", id);
+      claimJob("powerline", id, [job.point[1], job.point[0]]);
       if (!await animate(job.route, id)) throw new Error("Trasa k poruše vedení není průjezdná.");
       state.position = job.point.slice();
 

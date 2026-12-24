@@ -4,7 +4,7 @@
 const DB="world-scrap-cache", STORE="piles", markers=new Map(), records=new Map();
 const DEFAULT_CAPACITY_KG=55, CYCLE_MS=5000, WAREHOUSE_KEY="worldElectricianWarehouseState";
 let dbPromise=null,mapRef=null,busy=false,vehicleMarkers=new Map(),vehicleTimer=null;
-const activeVehicleCycles=new Set(),reservedPiles=new Set();
+const activeVehicleCycles=new Set(),reservedPiles=new Set(),reservedPilePoints=new Map();
 function openDb(){if(dbPromise)return dbPromise;dbPromise=new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:"id"});};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});return dbPromise;}
 async function readAll(){const db=await openDb();return new Promise((resolve,reject)=>{const r=db.transaction(STORE,"readonly").objectStore(STORE).getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error);});}
 async function save(items){if(!items.length)return;const db=await openDb();return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");items.forEach(x=>tx.objectStore(STORE).put(x));tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});}
@@ -99,14 +99,14 @@ found.set(x.id,{pile:x,direct:dist(origin,[x.coordinates[0],x.coordinates[1]])})
 }
 }
 }
-return Array.from(found.values()).sort((a,b)=>a.direct-b.direct).slice(0,PILE_CANDIDATES);
+return Array.from(found.values()).map(x=>({...x,score:x.direct+([...reservedPilePoints.values()].some(pt=>dist([x.pile.coordinates[0],x.pile.coordinates[1]],pt)<10000)?25000:0)})).sort((a,b)=>a.score-b.score).slice(0,PILE_CANDIDATES);
 }
 async function nearestPile(from,excluded,focus,vehicleId){
 const origin=[from[1],from[0]],attempted=new Set();
 const forcedId=forcedPileTargets.get(vehicleId),forced=forcedId&&records.get(forcedId);
 if(forced&&forced.status==="available"&&forced.kilograms>0&&!excluded.has(forcedId)&&!reservedPiles.has(forcedId)&&(!focus||focus==="all"||forced.type===focus)){
 const forcedRoute=scrapRoute(origin,[forced.coordinates[1],forced.coordinates[0]]);
-if(forcedRoute&&Array.isArray(forcedRoute.coordinates)&&forcedRoute.coordinates.length>=2&&Number.isFinite(forcedRoute.distanceM)){reservedPiles.add(forced.id);return{pile:forced,route:forcedRoute};}
+if(forcedRoute&&Array.isArray(forcedRoute.coordinates)&&forcedRoute.coordinates.length>=2&&Number.isFinite(forcedRoute.distanceM)){reservedPiles.add(forced.id);reservedPilePoints.set(forced.id,[forced.coordinates[0],forced.coordinates[1]]);return{pile:forced,route:forcedRoute};}
 }
 // Candidates are already sorted by direct distance. Route them in that
 // order and take the first reachable pile instead of routing every
@@ -123,7 +123,7 @@ for(const rings of [2,4,8,16,32,48,64]){
 const candidates=nearbyPileCandidates([origin[1],origin[0]],excluded,focus,rings,attempted);if(!candidates.length)continue;
 for(let i=0;i<candidates.length;i++){
 const x=candidates[i].pile;attempted.add(x.id);const route=scrapRoute(origin,[x.coordinates[1],x.coordinates[0]]);
-if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2&&Number.isFinite(route.distanceM)){reservedPiles.add(x.id);return{pile:x,route};}
+if(route&&Array.isArray(route.coordinates)&&route.coordinates.length>=2&&Number.isFinite(route.distanceM)){reservedPiles.add(x.id);reservedPilePoints.set(x.id,[x.coordinates[0],x.coordinates[1]]);return{pile:x,route};}
 if((i+1)%PILE_ROUTE_BATCH===0)await new Promise(resolve=>setTimeout(resolve,0));
 }
 }
@@ -161,7 +161,7 @@ const arrived=await animate(home,vehicle,trip);if(!arrived||trip.returnRequested
 warehouseDeposit(load,trip.tripId);clearTrip(vehicle);status(vehicle.name+" doručil uložený náklad: "+load.iron.toFixed(1)+" kg železného a "+load.electrical.toFixed(1)+" kg elektrošrotu.");trip=null;load={iron:0,electrical:0};total=0;position=[base.coordinates[1],base.coordinates[0]];
 }else{
 status(vehicle.name+" pokračuje ve svozu z uložené pozice · "+total.toFixed(1)+"/"+capacity+" kg.");
-if(trip.targetId){const target=records.get(trip.targetId);if(target&&target.status==="available"&&target.kilograms>0){trip.targetName=pileTargetName(target);saveTrip(vehicle,trip);const route=scrapRoute([position[1],position[0]],[target.coordinates[1],target.coordinates[0]]);if(route){reservedPiles.add(target.id);let reached=false;try{reached=await animate(route,vehicle,trip);}finally{reservedPiles.delete(target.id);}position=Array.isArray(trip.position)?trip.position:position;if(!reached||trip.returnRequested){trip.phase="loading";saveTrip(vehicle,trip);return;}trip.position=route.coordinates[route.coordinates.length-1];trip.targetId=null;saveTrip(vehicle,trip);}}}
+if(trip.targetId){const target=records.get(trip.targetId);if(target&&target.status==="available"&&target.kilograms>0){trip.targetName=pileTargetName(target);saveTrip(vehicle,trip);const route=scrapRoute([position[1],position[0]],[target.coordinates[1],target.coordinates[0]]);if(route){reservedPiles.add(target.id);reservedPilePoints.set(target.id,[target.coordinates[0],target.coordinates[1]]);let reached=false;try{reached=await animate(route,vehicle,trip);}finally{(reservedPiles.delete(target.id),reservedPilePoints.delete(target.id));}position=Array.isArray(trip.position)?trip.position:position;if(!reached||trip.returnRequested){trip.phase="loading";saveTrip(vehicle,trip);return;}trip.position=route.coordinates[route.coordinates.length-1];trip.targetId=null;saveTrip(vehicle,trip);}}}
 }
 }
 while(total<capacity){
@@ -171,7 +171,7 @@ excluded.add(job.pile.id);
 trip={version:2,tripId:vehicle.id+":"+Date.now(),load:{...load},total,position:[...position],phase:"loading",targetId:job.pile.id,targetName:pileTargetName(job.pile),startedAt:Date.now()};
 saveTrip(vehicle,trip);
 status(vehicle.name+" jede pro "+(job.pile.type==="electrical"?"elektrošrot":"železný šrot")+" · "+total.toFixed(1)+"/"+capacity+" kg");
-reservedPiles.add(job.pile.id);let reached=false;try{reached=await animate(job.route,vehicle,trip);}finally{reservedPiles.delete(job.pile.id);}position=Array.isArray(trip.position)?trip.position:position;if(!reached||trip.returnRequested){trip.phase="returning";trip.targetName="Základna";trip.returnRequested=false;saveTrip(vehicle,trip);const urgentHome=scrapRoute([position[1],position[0]],base.coordinates);if(urgentHome){status(vehicle.name+" se vrací na základnu na žádost hráče…");const arrived=await animate(urgentHome,vehicle,trip);if(arrived){if(total>0)warehouseDeposit(load,trip.tripId);clearTrip(vehicle);status(vehicle.name+(total>0?" vysypal předčasný náklad na základně.":" se vrátil na základnu bez nákladu."));}else saveTrip(vehicle,trip);}else{trip.returnRequested=true;saveTrip(vehicle,trip);status(vehicle.name+": návratová cesta není dostupná, náklad zůstává uložen.");}return;}
+reservedPiles.add(job.pile.id);reservedPilePoints.set(job.pile.id,[job.pile.coordinates[0],job.pile.coordinates[1]]);let reached=false;try{reached=await animate(job.route,vehicle,trip);}finally{(reservedPiles.delete(job.pile.id),reservedPilePoints.delete(job.pile.id));}position=Array.isArray(trip.position)?trip.position:position;if(!reached||trip.returnRequested){trip.phase="returning";trip.targetName="Základna";trip.returnRequested=false;saveTrip(vehicle,trip);const urgentHome=scrapRoute([position[1],position[0]],base.coordinates);if(urgentHome){status(vehicle.name+" se vrací na základnu na žádost hráče…");const arrived=await animate(urgentHome,vehicle,trip);if(arrived){if(total>0)warehouseDeposit(load,trip.tripId);clearTrip(vehicle);status(vehicle.name+(total>0?" vysypal předčasný náklad na základně.":" se vrátil na základnu bez nákladu."));}else saveTrip(vehicle,trip);}else{trip.returnRequested=true;saveTrip(vehicle,trip);status(vehicle.name+": návratová cesta není dostupná, náklad zůstává uložen.");}return;}
 position=job.route.coordinates[job.route.coordinates.length-1];
 const current=records.get(job.pile.id);if(!current||current.status!=="available")continue;
 const amount=Math.min(current.kilograms,capacity-total);

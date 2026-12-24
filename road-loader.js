@@ -86,6 +86,15 @@
     const modernFinisherTimers = new Map();
     const modernFinisherPositions = new Map();
     const claimedSegments = new Set();
+    const claimedSegmentPoints = new Map(); // id -> {kind, point:[lon,lat]}
+    const TERRITORY_RADIUS_M = 10000, TERRITORY_PENALTY_M = 25000;
+    function territoryPenalty(kind, point) {
+        if (!kind || !point) return 0;
+        for (const claim of claimedSegmentPoints.values()) {
+            if (claim.kind === kind && haversine(point, claim.point) < TERRITORY_RADIUS_M) return TERRITORY_PENALTY_M;
+        }
+        return 0;
+    }
     // Vehicles sold while deployed: their cycles/animations must stop
     // immediately instead of finishing the segment or driving home.
     const removedVehicleIds = new Set();
@@ -671,7 +680,7 @@
         return Math.min(diff, 360 - diff);
     }
 
-    function findNearestRedJob(startNode, directionOrigin = null, preferredBearing = null) {
+    function findNearestRedJob(startNode, directionOrigin = null, preferredBearing = null, kind = null) {
         const { distances, previous } = dijkstra(startNode.key);
 
         let best = null;
@@ -681,7 +690,7 @@
                 const key = graphNodeKey(point);
                 const distance = distances.get(key);
                 if (distance === undefined) continue;
-                let score = distance;
+                let score = distance + territoryPenalty(kind, point);
                 if (directionOrigin && preferredBearing !== null) {
                     const bearing = bearingDegrees(directionOrigin, roadGraph.get(key).point);
                     const angle = angularDifference(bearing, preferredBearing);
@@ -711,7 +720,7 @@
     }
 
 
-    function findNearestOrangeJob(startNode, directionOrigin = null, preferredBearing = null) {
+    function findNearestOrangeJob(startNode, directionOrigin = null, preferredBearing = null, kind = null) {
         // Use the shared heap-based Dijkstra implementation; the old Set-based
         // version scanned every pending node on each iteration and became very
         // expensive on large road graphs.
@@ -724,7 +733,7 @@
                 const key = graphNodeKey(point);
                 const distance = distances.get(key);
                 if (distance === undefined) continue;
-                let score = distance;
+                let score = distance + territoryPenalty(kind, point);
                 if (directionOrigin && preferredBearing !== null) {
                     const node = roadGraph.get(key);
                     if (!node) continue;
@@ -791,7 +800,7 @@
             const origin = vehiclePosition ? nearestGraphNode(vehiclePosition) : base;
             if (!origin) return;
             const preferredBearing = preferredFleetBearing("vehicle-multicar-1", true);
-            const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
+            const job = findNearestRedJob(origin.node, base.node.point, preferredBearing, "patch");
             // Vehicle/base coordinates are [lat, lon]; graph path coordinates are [lon, lat].
             // Start the route from the actual parked/current vehicle position exactly once.
             if (job) job.path = withOffroadStart(job.path, vehiclePosition || baseState.coordinates);
@@ -801,7 +810,7 @@
                 return;
             }
             if (claimedSegments.has(job.segment.id)) return;
-            claimedSegments.add(job.segment.id);
+            claimedSegments.add(job.segment.id); claimedSegmentPoints.set(job.segment.id,{kind:"patch",point:job.target.point});
             claimedId = job.segment.id;
             renderVehicleMarker(job.path.coordinates[0], job.path.coordinates[1]);
             updateVehiclePanel("na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
@@ -826,7 +835,7 @@
             updateVehiclePanel("čeká", "Navigační chyba: " + (error.message || "neznámá chyba"));
             await returnToBase();
         } finally {
-            if (claimedId) claimedSegments.delete(claimedId);
+            if (claimedId) { claimedSegments.delete(claimedId); claimedSegmentPoints.delete(claimedId); }
             vehicleBusy = false;
         }
     }
@@ -1002,7 +1011,7 @@
             const origin = position ? nearestGraphNode(position) : base;
             if (!origin) return;
             const preferredBearing = preferredFleetBearing(vehicleId, true);
-            const job = findNearestRedJob(origin.node, base.node.point, preferredBearing);
+            const job = findNearestRedJob(origin.node, base.node.point, preferredBearing, "patch");
             if (job) job.path = withOffroadStart(job.path, position || baseState.coordinates);
             if (!job) {
                 if (position) await driveVehicleHome(vehicleId, animateLiazAlong, liazPositions, liazMarkers);
@@ -1010,7 +1019,7 @@
                 return;
             }
             if (claimedSegments.has(job.segment.id)) return;
-            claimedSegments.add(job.segment.id);
+            claimedSegments.add(job.segment.id); claimedSegmentPoints.set(job.segment.id,{kind:"patch",point:job.target.point});
             claimedId = job.segment.id;
             renderLiazMarker(job.path.coordinates[0], vehicleId);
             updateLiazPanel(vehicleId, "na cestě", "Jede k červenému úseku (" + Math.round(job.path.distance) + " m).");
@@ -1041,7 +1050,7 @@
             console.warn("Údržba " + vehicleId + " selhala:", error);
             updateLiazPanel(vehicleId, "čeká", "Navigační chyba: " + (error.message || "neznámá chyba"));
         } finally {
-            if (claimedId) claimedSegments.delete(claimedId);
+            if (claimedId) { claimedSegments.delete(claimedId); claimedSegmentPoints.delete(claimedId); }
             liazBusy.delete(vehicleId);
         }
     }
@@ -1082,14 +1091,14 @@
             const activeIds=getDeployedFinisherIds().slice().sort();
             const fleetIndex=activeIds.indexOf(vehicleId);
             const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
-            const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing);
+            const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing,"finisher");
             if(job)job.path=withOffroadStart(job.path,position||baseState.coordinates);
             if(!job){
                 if(position)await driveVehicleHome(vehicleId,animateFinisherAlong,finisherPositions,finisherMarkers);
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
-            claimedSegments.add(job.segment.id);claimedId=job.segment.id;renderFinisherMarker(job.path.coordinates[0],vehicleId);
+            claimedSegments.add(job.segment.id);claimedSegmentPoints.set(job.segment.id,{kind:"finisher",point:job.target.point});claimedId=job.segment.id;renderFinisherMarker(job.path.coordinates[0],vehicleId);
             await animateFinisherAlong(job.path,vehicleId);
             if(removedVehicleIds.has(vehicleId))return;
             finisherPositions.set(vehicleId,[job.target.point[1],job.target.point[0]]);
@@ -1102,7 +1111,7 @@
             // Sent to the garage while working: finish this segment, then drive home.
             if(!getDeployedFinisherIds().includes(vehicleId))await driveVehicleHome(vehicleId,animateFinisherAlong,finisherPositions,finisherMarkers);
         }catch(error){console.warn("Práce finišeru "+vehicleId+" selhala:",error);}
-        finally{if(claimedId)claimedSegments.delete(claimedId);finisherBusy.delete(vehicleId);}
+        finally{if(claimedId){claimedSegments.delete(claimedId);claimedSegmentPoints.delete(claimedId);}finisherBusy.delete(vehicleId);}
     }
     function startFinisherAutomation() {
         reconcileVehicleAutomation(getDeployedFinisherIds(),getAllVehicleIds("finisherVehicles"),
@@ -1139,14 +1148,14 @@
             const activeIds=getDeployedFinisherIds().slice().sort();
             const fleetIndex=activeIds.indexOf(vehicleId);
             const preferredBearing=activeIds.length>1&&fleetIndex>=0?fleetIndex*(360/activeIds.length):null;
-            const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing);
+            const job=findNearestOrangeJob(origin.node,base.node.point,preferredBearing,"finisher");
             if(job)job.path=withOffroadStart(job.path,position||baseState.coordinates);
             if(!job){
                 if(position)await driveVehicleHome(vehicleId,animateModernFinisherAlong,modernFinisherPositions,modernFinisherMarkers);
                 return;
             }
             if(claimedSegments.has(job.segment.id))return;
-            claimedSegments.add(job.segment.id);claimedId=job.segment.id;renderModernFinisherMarker(job.path.coordinates[0],vehicleId);
+            claimedSegments.add(job.segment.id);claimedSegmentPoints.set(job.segment.id,{kind:"finisher",point:job.target.point});claimedId=job.segment.id;renderModernFinisherMarker(job.path.coordinates[0],vehicleId);
             await animateModernFinisherAlong(job.path,vehicleId);
             if(removedVehicleIds.has(vehicleId))return;
             modernFinisherPositions.set(vehicleId,[job.target.point[1],job.target.point[0]]);
@@ -1159,7 +1168,7 @@
             // Sent to the garage while working: finish this segment, then drive home.
             if(!getDeployedModernFinisherIds().includes(vehicleId))await driveVehicleHome(vehicleId,animateModernFinisherAlong,modernFinisherPositions,modernFinisherMarkers);
         }catch(error){console.warn("Práce finišeru "+vehicleId+" selhala:",error);}
-        finally{if(claimedId)claimedSegments.delete(claimedId);modernFinisherBusy.delete(vehicleId);}
+        finally{if(claimedId){claimedSegments.delete(claimedId);claimedSegmentPoints.delete(claimedId);}modernFinisherBusy.delete(vehicleId);}
     }
     function startModernFinisherAutomation() {
         reconcileVehicleAutomation(getDeployedModernFinisherIds(),getAllVehicleIds("modernFinisherVehicles"),

@@ -96,6 +96,17 @@
     const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
     return 6371008.8 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
   }
+  const jobClaims = () => window.__worldJobClaims || (window.__worldJobClaims = {});
+  function territoryPenalty(kind, myId, pointLonLat) {
+    const claims = jobClaims()[kind] || {};
+    for (const [id, claim] of Object.entries(claims)) {
+      if (id !== myId && Date.now() - claim.at < 1800000 && distance(pointLonLat, claim.point) < 10000) return 25000;
+    }
+    return 0;
+  }
+  function claimJob(kind, myId, pointLonLat) {
+    (jobClaims()[kind] = jobClaims()[kind] || {})[myId] = { point: pointLonLat, at: Date.now() };
+  }
   async function animate(route) {
     const coords = route && route.coordinates;
     if (!Array.isArray(coords) || coords.length < 2) return false;
@@ -153,7 +164,7 @@
         label: REPAIR_LABELS[repairClass]
       });
     }
-    candidates.sort((a, b) => a.route.distanceM - b.route.distanceM);
+    candidates.sort((a, b) => (a.route.distanceM + territoryPenalty("transformer", "felicia", [a.settlement.coordinates[1], a.settlement.coordinates[0]])) - (b.route.distanceM + territoryPenalty("transformer", "felicia", [b.settlement.coordinates[1], b.settlement.coordinates[0]])));
     return candidates;
   }
   function loadCargoAtBase(base, requiredParts) {
@@ -290,6 +301,7 @@
       }
       show("na cestě", "Jede k trafostanici " + target.name + " · " +
         (job.route.distanceM / 1000).toFixed(2) + " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
+      claimJob("transformer", "felicia", [target.coordinates[1], target.coordinates[0]]);
       if (!await animate(job.route)) throw new Error("Trasa k trafostanici není průjezdná.");
       position = target.coordinates.slice(0, 2).map(Number);
 
