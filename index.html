@@ -551,7 +551,8 @@ function renderElectricianBaseFleet() {
         feliciaButton.textContent=felicia?"Felicia je již zakoupená":"Koupit Felicii – 5 000 Kč";
         feliciaButton.style.opacity=felicia?".65":"1";
     }
-    const powerLineTrucks=electricianBaseState.vehicles.filter(v=>v.type==="powerline-truck"&&v.purchased===true);\n    const powerLineTruck=powerLineTrucks[0];
+    const powerLineTrucks=electricianBaseState.vehicles.filter(v=>v.type==="powerline-truck"&&v.purchased===true);
+    const powerLineTruck=powerLineTrucks[0];
     const powerLineTruckOffer=document.getElementById("electricianPowerLineTruckOffer");
     if(powerLineTruckOffer) powerLineTruckOffer.style.display="";
     const powerLineStatus=document.getElementById("electricianPowerLineTruckStatus");
@@ -2059,8 +2060,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20261220-2"></script>
-<script src="./electrical-network.js?v=20261220-2"></script>
+<script src="./settlements.js?v=20261224-2"></script>
+<script src="./electrical-network.js?v=20261224-2"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -2068,11 +2069,11 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20261220-2"></script>
-<script src="./scrap-system.js?v=20261220-2"></script>
-<script src="./electrician-felicia.js?v=20261220-2"></script>
-<script src="./electrician-powerline-truck.js?v=20261220-2"></script>
-<script src="./electrician-fabia.js?v=20261224-1"></script>
-<script src="./electrician-caddy.js?v=20261224-1"></script>
+<script src="./road-loader.js?v=20261224-2"></script>
+<script src="./scrap-system.js?v=20261224-2"></script>
+<script src="./electrician-felicia.js?v=20261224-2"></script>
+<script src="./electrician-powerline-truck.js?v=20261224-2"></script>
+<script src="./electrician-fabia.js?v=20261224-2"></script>
+<script src="./electrician-caddy.js?v=20261224-2"></script>
 </body>
 </html>
