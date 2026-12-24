@@ -1,4 +1,4 @@
-/* ELECTRICIAN FABIA SERVICE: automatic service for overhead electrical lines. */
+/* ELECTRICIAN FABIA SERVICE: automatic service for transformers. */
 (() => {
   "use strict";
 
@@ -9,6 +9,8 @@
   const POLL_MS = 7000;
   const CARGO_CAPACITY = 12;
   const PARKED_VISUAL_OFFSET = 0.00012;
+  const REPAIR_COSTS = { minor: 300, medium: 600, major: 1000 };
+  const REPAIR_LABELS = { minor: "malá", medium: "střední", major: "velká" };
 
 
   const readJson = key => {
@@ -22,13 +24,13 @@
   }, readJson(WAREHOUSE_KEY) || {});
   function getVehicle(base, id) {
     return base && Array.isArray(base.vehicles)
-      ? base.vehicles.find(item => item && item.type === "fabia-powerline-service" && item.id === id && item.purchased === true) || null
+      ? base.vehicles.find(item => item && (item.type === "fabia-transformer-service" || item.type === "fabia-powerline-service") && item.id === id && item.purchased === true) || null
       : null;
   }
   function saveVehicle(status, task, id) {
     const base = readBase();
     if (!base || !Array.isArray(base.vehicles)) return;
-    const vehicle = base.vehicles.find(item => item && item.type === "fabia-powerline-service" && item.id === id);
+    const vehicle = base.vehicles.find(item => item && (item.type === "fabia-transformer-service" || item.type === "fabia-powerline-service") && item.id === id);
     if (!vehicle) return;
     const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
     vehicle.cargoParts = carried;
@@ -50,7 +52,7 @@
     const state = stateFor(id);
     if (!state.marker) return;
     state.marker.setPopupContent(
-      "<b>🚛 Fabia – servis elektrického vedení</b><br>" +
+      "<b>🚛 Fabia – servis trafostanic</b><br>" +
       "Stav: " + escapeHtml(status) + "<br>" +
       "Součástky v nákladu: <b>" + cargoCount(id) + "/" + CARGO_CAPACITY + " ks</b><br>" +
       escapeHtml(task || "")
@@ -59,7 +61,7 @@
   function show(status, task, id) {
     const a = document.getElementById("electricianFabiaStatus");
     const b = document.getElementById("electricianFabiaTask");
-    if (a) a.textContent = "🚗 Fabia servis vedení: " + status;
+    if (a) a.textContent = "🚗 Fabia servis trafostanic: " + status;
     if (b) b.textContent = (task || "") + " · Součástky v nákladu: " + cargoCount(id) + "/" + CARGO_CAPACITY + " ks.";
     saveVehicle(status, task, id);
     updateMarkerPopup(status, task, id);
@@ -76,9 +78,9 @@
     });
     if (!state.marker) {
       state.marker = L.marker([displayPoint[1], displayPoint[0]], {
-        icon, interactive: true, zIndexOffset: 1160, title: "Fabia – servis elektrického vedení"
+        icon, interactive: true, zIndexOffset: 1160, title: "Fabia – servis trafostanic"
       });
-      state.marker.bindPopup("<b>🚛 Fabia – servis elektrického vedení</b>");
+      state.marker.bindPopup("<b>🚛 Fabia – servis trafostanic</b>");
     } else state.marker.setLatLng([displayPoint[1], displayPoint[0]]);
     // Attach defensively after map initialization and reattach if another
     // map layer refresh detached the live vehicle marker.
@@ -120,26 +122,23 @@
     // WorldRoads.getRoute accepts [lat, lon] locations, as used by Felicia.
     return window.WorldRoads.getRoute(fromLatLon, toLatLon);
   }
-  function faultPoint(edge) {
-    if (edge.fault && Number.isFinite(Number(edge.fault.lat)) && Number.isFinite(Number(edge.fault.lon))) {
-      return [Number(edge.fault.lat), Number(edge.fault.lon)];
-    }
-    if (edge.from && edge.to) return [
-      (Number(edge.from.lat) + Number(edge.to.lat)) / 2,
-      (Number(edge.from.lon) + Number(edge.to.lon)) / 2
-    ];
-    return null;
-  }
-  function candidatesFor(basePoint, jobs, cargoParts) {
+  function candidatesFor(basePoint, electricalState, cargoParts) {
     const candidates = [];
-    for (const edge of jobs || []) {
-      const parts = Math.max(0, Math.floor(Number(edge.lineSpareParts) || 0));
-      const seconds = Math.max(0, Number(edge.lineRepairSeconds) || 0);
-      const point = faultPoint(edge);
-      if (!edge.lineFaultType || !point || !seconds || parts > cargoParts) continue;
-      const route = routeBetween(basePoint, point);
+    for (const settlement of electricalState.settlements || []) {
+      const transformer = settlement.transformer;
+      if (!transformer || transformer.repairClass === "functional" || Number(transformer.conditionPercent) >= 75) continue;
+      const coordinates = settlement.coordinates;
+      if (!Array.isArray(coordinates) || coordinates.length < 2) continue;
+      const route = routeBetween(basePoint, coordinates);
       if (!route || !Number.isFinite(route.distanceM)) continue;
-      candidates.push({ edge, point, route, parts, seconds });
+      const repairClass = ["minor", "medium", "major"].includes(transformer.repairClass) ? transformer.repairClass
+        : Number(transformer.repairSeconds) >= 180 ? "major" : Number(transformer.repairSeconds) >= 60 ? "medium" : "minor";
+      const parts = Number.isFinite(Number(transformer.spareParts)) ? Math.max(0, Math.floor(Number(transformer.spareParts)))
+        : repairClass === "major" ? 3 : repairClass === "medium" ? 1 : 0;
+      if (cargoParts < parts) continue;
+      candidates.push({ settlement, transformer, route, repairClass, parts,
+        seconds: repairClass === "major" ? 180 : repairClass === "medium" ? 60 : 10,
+        cost: REPAIR_COSTS[repairClass], label: REPAIR_LABELS[repairClass] });
     }
     candidates.sort((a, b) => a.route.distanceM - b.route.distanceM);
     return candidates;
@@ -149,11 +148,11 @@
     if (!vehicle) return 0;
     const warehouse = readWarehouse();
     const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
-    const available = Math.max(0, Math.floor(Number(warehouse.powerLineParts) || 0));
+    const available = Math.max(0, Math.floor(Number(warehouse.transformerParts) || 0));
     const loaded = Math.min(CARGO_CAPACITY - carried, available);
     if (loaded > 0) {
       vehicle.cargoParts = carried + loaded;
-      warehouse.powerLineParts = available - loaded;
+      warehouse.transformerParts = available - loaded;
       localStorage.setItem(WAREHOUSE_KEY, JSON.stringify(warehouse));
       localStorage.setItem(BASE_KEY, JSON.stringify(base));
     }
@@ -182,7 +181,7 @@
     await animate(route, id);
     state.position = null;
     renderVehicle([basePoint[1], basePoint[0]], true, id);
-    show("zaparkované na základně", (completedTask ? completedTask + " " : "") + "Čeká na další poruchu elektrického vedení.", id);
+    show("zaparkované na základně", (completedTask ? completedTask + " " : "") + "Čeká na další porouchanou trafostanici.", id);
     return true;
   }
   async function serviceCycle(id) {
@@ -202,9 +201,12 @@
       const currentPoint = state.position ? state.position.slice() : basePoint.slice();
       const warehouseBeforeDispatch = readWarehouse();
       const availableForDispatch = cargoParts +
-        Math.max(0, Math.floor(Number(warehouseBeforeDispatch.powerLineParts) || 0));
-      const jobs = window.WorldElectricalNetwork.getPowerLineRepairJobs();
-      const candidates = candidatesFor(currentPoint, jobs,
+        Math.max(0, Math.floor(Number(warehouseBeforeDispatch.transformerParts) || 0));
+      const electricalState = window.WorldElectricalNetwork.getState();
+      if (!electricalState || !Array.isArray(electricalState.settlements) || !electricalState.settlements.length) {
+        show("čeká", "Čekám na načtení trafostanic a elektrické sítě.", id); return;
+      }
+      const candidates = candidatesFor(currentPoint, electricalState,
         Math.min(CARGO_CAPACITY, availableForDispatch));
       if (!candidates.length) {
         updateWarehouseDisplay();
@@ -212,14 +214,14 @@
         else {
           renderVehicle([basePoint[1], basePoint[0]], true, id);
           show("zaparkované na základně", cargoParts < 1
-            ? "Kufr je prázdný. Ve skladu nejsou součástky pro opravu vedení."
-            : "Žádná dostupná porucha vedení nevyžaduje opravu s aktuální zásobou. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".", id);
+            ? "Kufr je prázdný. Ve skladu nejsou součástky pro trafo."
+            : "Žádná dostupná trafostanice nevyžaduje opravu s aktuální zásobou. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".", id);
         }
         return;
       }
 
       const job = candidates[0];
-      const target = job.edge;
+      const target = job.settlement;
       // If the current load cannot cover this job, return to base first.
       // The next service cycle will refill the truck and dispatch it again.
       if (job.parts > cargoParts && state.position) {
@@ -233,16 +235,19 @@
         updateWarehouseDisplay();
       }
       if (cargoParts < job.parts) {
-        show("čeká na součástky", "Pro opravu úseku " +
-          [target.fromName, target.toName].filter(Boolean).join(" → ") +
+        show("čeká na součástky", "Pro opravu trafostanice " + target.name +
           " chybí " + (job.parts - cargoParts) + " ks. Součástky zůstávají ve skladu.", id);
         return;
       }
 
-      show("na cestě", ([target.fromName,target.toName].filter(Boolean).join(" → ")||"Úsek vedení") + " · " + target.lineFaultLabel + " · " + (job.route.distanceM / 1000).toFixed(2) +
+      const balance = typeof window.getWorldWalletBalance === "function" ? Number(window.getWorldWalletBalance()) : 0;
+      if (balance < job.cost || typeof window.spendWorldWallet !== "function") {
+        show("čeká na finance", target.name + " · " + job.label + " oprava stojí " + job.cost.toLocaleString("cs-CZ") + " Kč.", id); return;
+      }
+      show("na cestě", "Jede k trafostanici " + target.name + " · " + job.label + " oprava · " + (job.route.distanceM / 1000).toFixed(2) +
         " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".", id);
-      if (!await animate(job.route, id)) throw new Error("Trasa k poruše vedení není průjezdná.");
-      state.position = job.point.slice();
+      if (!await animate(job.route, id)) throw new Error("Trasa k trafostanici není průjezdná.");
+      state.position = target.coordinates.slice(0, 2).map(Number);
 
       const latestBase = readBase();
       const latestVehicle = getVehicle(latestBase, id);
@@ -251,31 +256,31 @@
         await returnHome(basePoint, state.position, undefined, id);
         return;
       }
-      const latestJob = window.WorldElectricalNetwork.getPowerLineRepairJobs()
-        .find(item => item.id === target.id);
-      if (!latestJob) {
-        show("oprava není potřeba", "Porucha už byla mezitím odstraněna. Součástky zůstávají v kufru.", id);
+      const latestState = window.WorldElectricalNetwork.getState();
+      const latestTarget = (latestState.settlements || []).find(item => item.id === target.id);
+      if (!latestTarget || !latestTarget.transformer || latestTarget.transformer.repairClass === "functional") {
+        show("oprava není potřeba", "Stav trafostanice se mezitím změnil. Součástky zůstávají v kufru.", id);
         await returnHome(basePoint, state.position, undefined, id);
         return;
       }
-      show("opravuje vedení", ([target.fromName,target.toName].filter(Boolean).join(" → ")||"Úsek vedení") + " · " + target.lineFaultLabel + " · " + job.seconds + " s · spotřeba " +
+      show("opravuje trafo", target.name + " · " + job.label + " oprava · " + job.seconds + " s · cena " + job.cost.toLocaleString("cs-CZ") + " Kč · spotřeba " +
         job.parts + " ks · kufr " + latestVehicle.cargoParts + "/" + CARGO_CAPACITY + ".", id);
       await new Promise(resolve => setTimeout(resolve, job.seconds * 1000));
-      const result = await window.WorldElectricalNetwork.repairPowerLine(target.id, id);
+      const result = await window.WorldElectricalNetwork.repairTransformer(target.id);
       if (!result || !result.success) {
-        show("oprava se nezdařila", "Stav vedení se změnil. Součástky zůstaly v kufru.", id);
+        show("oprava se nezdařila", "Stav transformátoru se změnil. Součástky zůstaly v kufru.", id);
         await returnHome(basePoint, state.position, undefined, id);
         return;
       }
       latestVehicle.cargoParts = Math.max(0, Number(latestVehicle.cargoParts) - job.parts);
       latestVehicle.lastRepairAt = Date.now();
-      latestVehicle.lastRepairFault = target.lineFaultType;
+      if (!window.spendWorldWallet(job.cost)) console.warn("Fabia: oprava proběhla, ale platbu se nepodařilo strhnout.");
+      latestVehicle.lastRepairCost = job.cost;
       localStorage.setItem(BASE_KEY, JSON.stringify(latestBase));
       updateWarehouseDisplay();
-      const sectionName = [target.fromName, target.toName].filter(Boolean).join(" → ");
-      show("oprava dokončena", (sectionName ? "Úsek: " + sectionName + " · " : "") +
-        target.lineFaultLabel + " · spotřebováno " + job.parts +
-        " ks. Auto pokračuje z tohoto místa k další poruše.", id);
+      show("oprava dokončena", "Cíl: trafostanice " + target.name + " · " + job.label +
+        " oprava hotová · " + job.cost.toLocaleString("cs-CZ") + " Kč · spotřebováno " + job.parts +
+        " ks. Fabia pokračuje z tohoto místa k další opravě.", id);
       // Stay at the repaired section; next poll selects the nearest remaining
       // repair job. Return home only when stock must be replenished or no jobs remain.
     } catch (error) {
@@ -290,7 +295,7 @@
   }
   function init() {
     const base = readBase();
-    const owned = base && Array.isArray(base.vehicles) ? base.vehicles.filter(v => v && v.type === "fabia-powerline-service" && v.purchased === true) : [];
+    const owned = base && Array.isArray(base.vehicles) ? base.vehicles.filter(v => v && (v.type === "fabia-transformer-service" || v.type === "fabia-powerline-service") && v.purchased === true) : [];
     const active = new Set(owned.map(v => v.id));
     for (const [id, st] of states) if (!active.has(id)) {
       if (st.timer) clearInterval(st.timer);
@@ -302,7 +307,7 @@
       if (!Array.isArray(base.coordinates)) return;
       if (!st.busy && !st.position) {
         renderVehicle([base.coordinates[1], base.coordinates[0]], true, id);
-        show("zaparkované na základně", "Servisní auto je připravené. Kapacita 12 součástek pro elektrické vedení.", id);
+        show("zaparkované na základně", "Servisní auto je připravené. Kapacita 12 součástek pro trafostanice.", id);
       }
       if (!st.timer) { st.timer = setInterval(() => serviceCycle(id), POLL_MS); serviceCycle(id); }
     });
@@ -317,7 +322,7 @@
   setInterval(() => {
     const base = readBase();
     const owned = base && Array.isArray(base.vehicles) &&
-      base.vehicles.some(vehicle => vehicle && vehicle.type === "fabia-powerline-service" && vehicle.purchased === true);
+      base.vehicles.some(vehicle => vehicle && (vehicle.type === "fabia-transformer-service" || vehicle.type === "fabia-powerline-service") && vehicle.purchased === true);
     if (owned || states.size) init();
   }, 5000);
 })();
