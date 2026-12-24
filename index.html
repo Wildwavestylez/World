@@ -214,6 +214,18 @@
                 <button id="toggleElectricianAutoProductionButton" type="button" onclick="toggleElectricianAutoProduction()" style="width:100%;margin-top:8px;padding:11px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Zapnout automatickou střídavou výrobu</button>
                 <div style="margin-top:7px;font-size:11px;color:#7a8490">Automatický režim střídá trafo → vedení → trafo… a při nedostatku surovin se sám pozastaví. Rozpracovaná výroba doběhne i po zavření hry.</div>
             </section>
+            <section id="electricianFabiaOffer" style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+                <div style="font-weight:700">🚗 Škoda Fabia – automatický servis vedení</div>
+                <div id="electricianFabiaStatus" style="font-size:13px;color:#536273;margin-top:6px">Fabia zatím není zakoupená.</div>
+                <div id="electricianFabiaTask" style="font-size:12px;color:#66717d;margin-top:4px">Kapacita 12 součástek, rychlost 20/50/100 km/h podle stavu silnice.</div>
+                <button id="buyElectricianFabiaButton" type="button" onclick="buyElectricianFabia()" style="width:100%;padding:12px;margin-top:9px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Škodu Fabia – 50 000 Kč</button>
+            </section>
+            <section id="electricianCaddyOffer" style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
+                <div style="font-weight:700">🚐 Volkswagen Caddy – automatický servis vedení</div>
+                <div id="electricianCaddyStatus" style="font-size:13px;color:#536273;margin-top:6px">Caddy zatím není zakoupený.</div>
+                <div id="electricianCaddyTask" style="font-size:12px;color:#66717d;margin-top:4px">Kapacita 25 součástek, rychlost 20/50/100 km/h podle stavu silnice.</div>
+                <button id="buyElectricianCaddyButton" type="button" onclick="buyElectricianCaddy()" style="width:100%;padding:12px;margin-top:9px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Volkswagen Caddy – 150 000 Kč</button>
+            </section>
         </div>
     </div>
     <div id="startLocationPanel" role="dialog" aria-modal="true" aria-labelledby="startLocationTitle">
@@ -556,6 +568,14 @@ function renderElectricianBaseFleet() {
         powerLineButton.textContent="Koupit další servisní auto – 10 000 Kč";
         powerLineButton.style.opacity="1";
     }
+    ["Fabia","Caddy"].forEach(name=>{
+        const type=name.toLowerCase()+"-powerline-service";
+        const owned=electricianBaseState.vehicles.filter(v=>v.type===type&&v.purchased===true);
+        const status=document.getElementById("electrician"+name+"Status");
+        if(status) status.textContent=owned.length?name+" ve flotile: "+owned.length+" ks.":"Zatím není zakoupená.";
+        const button=document.getElementById("buyElectrician"+name+"Button");
+        if(button){button.disabled=false;button.textContent="Koupit další "+name+" – "+(name==="Fabia"?"50 000":"150 000")+" Kč";button.style.opacity="1";}
+    });
     // Rendering must not write state back: it would overwrite live
     // vehicle updates made by the vehicle scripts since page load.
 }
@@ -580,6 +600,35 @@ function buyElectricianPowerLineTruck() {
     if(window.WorldElectricianPowerLineTruck&&typeof window.WorldElectricianPowerLineTruck.refresh==="function")
         window.WorldElectricianPowerLineTruck.refresh();
 }
+
+function buyElectricianFabia() {
+    refreshElectricianBaseState();
+    if(!electricianBaseState) return;
+    if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
+    if(typeof window.getWorldWalletBalance!=="function"||window.getWorldWalletBalance()<50000||
+       typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(50000)) {
+        alert("Na koupi Fabia potřebuješ 50 000 Kč."); return;
+    }
+    electricianBaseState.vehicles.push({id:"electrician-fabia-powerline-service-"+Date.now()+"-"+Math.random().toString(36).slice(2,7),type:"fabia-powerline-service",name:"Fabia – servis elektrického vedení",status:"parked",purchased:true,purchasePrice:50000,cargoParts:0,garageId:electricianBaseState.id,createdAt:Date.now()});
+    localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
+    renderElectricianBaseFleet();
+    if(window.WorldElectricianFabia&&typeof window.WorldElectricianFabia.refresh==="function") window.WorldElectricianFabia.refresh();
+}
+
+function buyElectricianCaddy() {
+    refreshElectricianBaseState();
+    if(!electricianBaseState) return;
+    if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
+    if(typeof window.getWorldWalletBalance!=="function"||window.getWorldWalletBalance()<150000||
+       typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(150000)) {
+        alert("Na koupi Caddy potřebuješ 150 000 Kč."); return;
+    }
+    electricianBaseState.vehicles.push({id:"electrician-caddy-powerline-service-"+Date.now()+"-"+Math.random().toString(36).slice(2,7),type:"caddy-powerline-service",name:"Caddy – servis elektrického vedení",status:"parked",purchased:true,purchasePrice:150000,cargoParts:0,garageId:electricianBaseState.id,createdAt:Date.now()});
+    localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
+    renderElectricianBaseFleet();
+    if(window.WorldElectricianCaddy&&typeof window.WorldElectricianCaddy.refresh==="function") window.WorldElectricianCaddy.refresh();
+}
+
 function buyElectricianFelicia() {
     refreshElectricianBaseState();
     if(!electricianBaseState) return;
@@ -2023,5 +2072,7 @@ function clearLocalStorage() {
 <script src="./scrap-system.js?v=20261220-2"></script>
 <script src="./electrician-felicia.js?v=20261220-2"></script>
 <script src="./electrician-powerline-truck.js?v=20261220-2"></script>
+<script src="./electrician-fabia.js?v=20261224-1"></script>
+<script src="./electrician-caddy.js?v=20261224-1"></script>
 </body>
 </html>
