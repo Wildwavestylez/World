@@ -221,7 +221,7 @@
                 <button id="buyElectricianFabiaButton" type="button" onclick="buyElectricianFabia()" style="width:100%;padding:12px;margin-top:9px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Škodu Fabia – 50 000 Kč</button>
             </section>
             <section id="electricianCaddyOffer" style="margin-top:12px;padding:12px;border:1px solid #d8dee5;border-radius:10px;background:#f8fafc">
-                <div style="font-weight:700">🚐 Volkswagen Caddy – automatický servis vedení</div>
+                <div style="font-weight:700">🚐 Volkswagen Caddy – automatický servis trafostanic</div>
                 <div id="electricianCaddyStatus" style="font-size:13px;color:#536273;margin-top:6px">Caddy zatím není zakoupený.</div>
                 <div id="electricianCaddyTask" style="font-size:12px;color:#66717d;margin-top:4px">Kapacita 25 součástek, rychlost 20/50/100 km/h podle stavu silnice.</div>
                 <button id="buyElectricianCaddyButton" type="button" onclick="buyElectricianCaddy()" style="width:100%;padding:12px;margin-top:9px;border:0;border-radius:8px;background:#365b36;color:#fff;font-weight:700">Koupit Volkswagen Caddy – 150 000 Kč</button>
@@ -570,8 +570,8 @@ function renderElectricianBaseFleet() {
         powerLineButton.style.opacity="1";
     }
     ["Fabia","Caddy"].forEach(name=>{
-        const type=name==="Fabia"?"fabia-transformer-service":"caddy-powerline-service";
-        const owned=electricianBaseState.vehicles.filter(v=>(v.type===type||(name==="Fabia"&&v.type==="fabia-powerline-service"))&&v.purchased===true);
+        const type=name.toLowerCase()+"-transformer-service";
+        const owned=electricianBaseState.vehicles.filter(v=>(v.type===type||v.type===name.toLowerCase()+"-powerline-service")&&v.purchased===true);
         const status=document.getElementById("electrician"+name+"Status");
         const task=document.getElementById("electrician"+name+"Task");
         if(task&&owned.length) task.textContent=owned.map(v=>v.currentTask).filter(Boolean).join(" | ")||task.textContent;
@@ -626,7 +626,7 @@ function buyElectricianCaddy() {
        typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(150000)) {
         alert("Na koupi Caddy potřebuješ 150 000 Kč."); return;
     }
-    electricianBaseState.vehicles.push({id:"electrician-caddy-powerline-service-"+Date.now()+"-"+Math.random().toString(36).slice(2,7),type:"caddy-powerline-service",name:"Caddy – servis elektrického vedení",status:"parked",purchased:true,purchasePrice:150000,cargoParts:0,garageId:electricianBaseState.id,createdAt:Date.now()});
+    electricianBaseState.vehicles.push({id:"electrician-caddy-transformer-service-"+Date.now()+"-"+Math.random().toString(36).slice(2,7),type:"caddy-transformer-service",name:"Caddy – servis trafostanic",status:"parked",purchased:true,purchasePrice:150000,cargoParts:0,garageId:electricianBaseState.id,createdAt:Date.now()});
     localStorage.setItem("worldElectricianBaseState",JSON.stringify(electricianBaseState));
     renderElectricianBaseFleet();
     if(window.WorldElectricianCaddy&&typeof window.WorldElectricianCaddy.refresh==="function") window.WorldElectricianCaddy.refresh();
@@ -2062,8 +2062,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20261224-5"></script>
-<script src="./electrical-network.js?v=20261224-5"></script>
+<script src="./settlements.js?v=20261224-6"></script>
+<script src="./electrical-network.js?v=20261224-6"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -2071,11 +2071,11 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20261224-5"></script>
-<script src="./scrap-system.js?v=20261224-5"></script>
-<script src="./electrician-felicia.js?v=20261224-5"></script>
-<script src="./electrician-powerline-truck.js?v=20261224-5"></script>
-<script src="./electrician-fabia.js?v=20261224-5"></script>
-<script src="./electrician-caddy.js?v=20261224-5"></script>
+<script src="./road-loader.js?v=20261224-6"></script>
+<script src="./scrap-system.js?v=20261224-6"></script>
+<script src="./electrician-felicia.js?v=20261224-6"></script>
+<script src="./electrician-powerline-truck.js?v=20261224-6"></script>
+<script src="./electrician-fabia.js?v=20261224-6"></script>
+<script src="./electrician-caddy.js?v=20261224-6"></script>
 </body>
 </html>
