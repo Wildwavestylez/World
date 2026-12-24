@@ -13,6 +13,8 @@
     const ROAD_SPEED_PROFILES = {
         felicia: { red: 20, orange: 45, green: 80 },
         liaz: { red: 20, orange: 45, green: 80 },
+        fabia: { red: 20, orange: 50, green: 100 },
+        caddy: { red: 20, orange: 50, green: 100 },
         smalltractor: { red: 20, orange: 30, green: 50 },
         largetractor: { red: 20, orange: 45, green: 80 },
         multicar: { red: 12, orange: 25, green: 35 }
