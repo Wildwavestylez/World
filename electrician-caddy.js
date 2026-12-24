@@ -300,8 +300,10 @@
     owned.forEach(v => {
       const id = v.id, st = stateFor(id);
       if (!Array.isArray(base.coordinates)) return;
-      renderVehicle([base.coordinates[1], base.coordinates[0]], true, id);
-      show("zaparkované na základně", "Servisní auto je připravené. Kapacita 25 součástek pro elektrické vedení.", id);
+      if (!st.busy && !st.position) {
+        renderVehicle([base.coordinates[1], base.coordinates[0]], true, id);
+        show("zaparkované na základně", "Servisní auto je připravené. Kapacita 25 součástek pro elektrické vedení.", id);
+      }
       if (!st.timer) { st.timer = setInterval(() => serviceCycle(id), POLL_MS); serviceCycle(id); }
     });
   }
