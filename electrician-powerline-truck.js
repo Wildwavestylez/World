@@ -175,14 +175,14 @@
     const state = stateFor(id);
     const route = routeBetween(fromPoint, basePoint);
     if (!route) {
-      show("čeká na cestu zpět", "Silniční síť zatím neobsahuje průjezdnou trasu k základně.");
+      show("čeká na cestu zpět", "Silniční síť zatím neobsahuje průjezdnou trasu k základně.", id);
       return false;
     }
-    show("vrací se na základnu", (completedTask ? completedTask + " " : "Oprava dokončena. ") + "Servisní auto jede zpět do areálu.");
+    show("vrací se na základnu", (completedTask ? completedTask + " " : "Oprava dokončena. ") + "Servisní auto jede zpět do areálu.", id);
     await animate(route, id);
     state.position = null;
     renderVehicle([basePoint[1], basePoint[0]], true, id);
-    show("zaparkované na základně", (completedTask ? completedTask + " " : "") + "Čeká na další poruchu elektrického vedení.");
+    show("zaparkované na základně", (completedTask ? completedTask + " " : "") + "Čeká na další poruchu elektrického vedení.", id);
     return true;
   }
   async function serviceCycle(id) {
@@ -208,12 +208,12 @@
         Math.min(CARGO_CAPACITY, availableForDispatch));
       if (!candidates.length) {
         updateWarehouseDisplay();
-        if (state.state.position) await returnHome(basePoint, state.position, undefined, id);
+        if (state.position) await returnHome(basePoint, state.position, undefined, id);
         else {
           renderVehicle([basePoint[1], basePoint[0]], true, id);
           show("zaparkované na základně", cargoParts < 1
             ? "Kufr je prázdný. Ve skladu nejsou součástky pro opravu vedení."
-            : "Žádná dostupná porucha vedení nevyžaduje opravu s aktuální zásobou. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
+            : "Žádná dostupná porucha vedení nevyžaduje opravu s aktuální zásobou. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".", id);
         }
         return;
       }
@@ -248,7 +248,7 @@
       const latestVehicle = getVehicle(latestBase, id);
       if (!latestVehicle || Number(latestVehicle.cargoParts) < job.parts) {
         show("čeká na součástky", "V kufru není dost součástek. Servisní auto se vrací na základnu.", id);
-        await returnHome(basePoint, position);
+        await returnHome(basePoint, state.position, undefined, id);
         return;
       }
       const latestJob = window.WorldElectricalNetwork.getPowerLineRepairJobs()
@@ -280,7 +280,7 @@
       // repair job. Return home only when stock must be replenished or no jobs remain.
     } catch (error) {
       console.warn("SERVISNÍ AUTO ELEKTRICKÉHO VEDENÍ:", error);
-      show("čeká", "Výjezd se nepodařilo dokončit: " + (error.message || "neznámá chyba"));
+      show("čeká", "Výjezd se nepodařilo dokončit: " + (error.message || "neznámá chyba"), id);
       if (state.position) {
         try { await returnHome(basePoint, state.position, undefined, id); } catch (_) {}
       }
