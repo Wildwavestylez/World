@@ -539,13 +539,13 @@ function renderElectricianBaseFleet() {
         feliciaButton.textContent=felicia?"Felicia je již zakoupená":"Koupit Felicii – 5 000 Kč";
         feliciaButton.style.opacity=felicia?".65":"1";
     }
-    const powerLineTruck=electricianBaseState.vehicles.find(v=>v.type==="powerline-truck"&&v.purchased===true);
+    const powerLineTrucks=electricianBaseState.vehicles.filter(v=>v.type==="powerline-truck"&&v.purchased===true);\n    const powerLineTruck=powerLineTrucks[0];
     const powerLineTruckOffer=document.getElementById("electricianPowerLineTruckOffer");
-    if(powerLineTruckOffer) powerLineTruckOffer.style.display=powerLineTruck?"none":"";
+    if(powerLineTruckOffer) powerLineTruckOffer.style.display="";
     const powerLineStatus=document.getElementById("electricianPowerLineTruckStatus");
     const powerLineTask=document.getElementById("electricianPowerLineTruckTask");
     if(powerLineStatus) powerLineStatus.textContent=powerLineTruck
-        ? "🚛 Servisní auto elektrického vedení je ve vozovém parku elektrikářské základny."
+        ? "🚛 Ve vozovém parku máš "+powerLineTrucks.length+" automatů na opravu elektrického vedení."
         : "Servisní auto elektrického vedení zatím není zakoupené.";
     if(powerLineTask) powerLineTask.textContent=powerLineTruck
         ? "Automaticky vyjíždí k poruchám vedení. Vezme až 10 součástek pro elektrické vedení a doplňuje je ze skladu. Rychlost podle stavu silnice: červená 20, oranžová 45, zelená 80 km/h (stejně jako LIAZ)."
