@@ -225,7 +225,7 @@
       if (job.parts > cargoParts && state.position) {
         show("vrací se na základnu", "Pro další opravu je potřeba doplnit součástky. Servisní auto veze " +
           cargoParts + "/" + CARGO_CAPACITY + " ks.");
-        await returnHome(basePoint, position);
+        await returnHome(basePoint, state.position, undefined, id);
         return;
       }
       if (!state.position && job.parts > cargoParts) {
@@ -235,7 +235,7 @@
       if (cargoParts < job.parts) {
         show("čeká na součástky", "Pro opravu úseku " +
           [target.fromName, target.toName].filter(Boolean).join(" → ") +
-          " chybí " + (job.parts - cargoParts) + " ks. Součástky zůstávají ve skladu.");
+          " chybí " + (job.parts - cargoParts) + " ks. Součástky zůstávají ve skladu.", id);
         return;
       }
 
