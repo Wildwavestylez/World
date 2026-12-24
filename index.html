@@ -552,9 +552,9 @@ function renderElectricianBaseFleet() {
         : "Po zakoupení bude automaticky opravovat poruchy vedení. Kapacita nákladu je 10 součástek. Rychlost podle stavu silnice: červená 20, oranžová 45, zelená 80 km/h (stejně jako LIAZ).";
     const powerLineButton=document.getElementById("buyElectricianPowerLineTruckButton");
     if(powerLineButton) {
-        powerLineButton.disabled=!!powerLineTruck;
-        powerLineButton.textContent=powerLineTruck?"Servisní auto je již zakoupené":"Koupit servisní auto – 10 000 Kč";
-        powerLineButton.style.opacity=powerLineTruck?".65":"1";
+        powerLineButton.disabled=false;
+        powerLineButton.textContent="Koupit další servisní auto – 10 000 Kč";
+        powerLineButton.style.opacity="1";
     }
     // Rendering must not write state back: it would overwrite live
     // vehicle updates made by the vehicle scripts since page load.
@@ -563,14 +563,14 @@ function buyElectricianPowerLineTruck() {
     refreshElectricianBaseState();
     if(!electricianBaseState) return;
     if(!Array.isArray(electricianBaseState.vehicles)) electricianBaseState.vehicles=[];
-    if(electricianBaseState.vehicles.some(v=>v.type==="powerline-truck"&&v.purchased===true)) return;
+
     if(typeof window.getWorldWalletBalance!=="function"||window.getWorldWalletBalance()<10000||
        typeof window.spendWorldWallet!=="function"||!window.spendWorldWallet(10000)) {
         alert("Na koupi servisního auta elektrického vedení potřebuješ 10 000 Kč.");
         return;
     }
     electricianBaseState.vehicles.push({
-        id:"electrician-powerline-truck-1",type:"powerline-truck",
+        id:"electrician-powerline-truck-"+(Date.now())+"-"+Math.random().toString(36).slice(2,7),type:"powerline-truck",
         name:"Servisní auto elektrického vedení",status:"parked",
         purchased:true,purchasePrice:10000,cargoParts:0,
         garageId:electricianBaseState.id,createdAt:Date.now()
