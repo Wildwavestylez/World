@@ -224,7 +224,7 @@
       // The next service cycle will refill the truck and dispatch it again.
       if (job.parts > cargoParts && state.position) {
         show("vrací se na základnu", "Pro další opravu je potřeba doplnit součástky. Servisní auto veze " +
-          cargoParts + "/" + CARGO_CAPACITY + " ks.");
+          cargoParts + "/" + CARGO_CAPACITY + " ks.", id);
         await returnHome(basePoint, state.position, undefined, id);
         return;
       }
@@ -240,7 +240,7 @@
       }
 
       show("na cestě", target.lineFaultLabel + " · " + (job.route.distanceM / 1000).toFixed(2) +
-        " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
+        " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".", id);
       if (!await animate(job.route, id)) throw new Error("Trasa k poruše vedení není průjezdná.");
       state.position = job.point.slice();
 
@@ -255,7 +255,7 @@
         .find(item => item.id === target.id);
       if (!latestJob) {
         show("oprava není potřeba", "Porucha už byla mezitím odstraněna. Součástky zůstávají v kufru.", id);
-        await returnHome(basePoint, position);
+        await returnHome(basePoint, state.position, undefined, id);
         return;
       }
       show("opravuje vedení", target.lineFaultLabel + " · " + job.seconds + " s · spotřeba " +
@@ -264,7 +264,7 @@
       const result = await window.WorldElectricalNetwork.repairPowerLine(target.id, id);
       if (!result || !result.success) {
         show("oprava se nezdařila", "Stav vedení se změnil. Součástky zůstaly v kufru.", id);
-        await returnHome(basePoint, position);
+        await returnHome(basePoint, state.position, undefined, id);
         return;
       }
       latestVehicle.cargoParts = Math.max(0, Number(latestVehicle.cargoParts) - job.parts);
