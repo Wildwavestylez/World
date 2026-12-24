@@ -57,8 +57,8 @@
     );
   }
   function show(status, task, id) {
-    const a = document.getElementById("electricianPowerLineTruckStatus");
-    const b = document.getElementById("electricianPowerLineTruckTask");
+    const a = document.getElementById("electricianCaddyStatus");
+    const b = document.getElementById("electricianCaddyTask");
     if (a) a.textContent = "🚐 Caddy servis vedení: " + status;
     if (b) b.textContent = (task || "") + " · Součástky v nákladu: " + cargoCount(id) + "/" + CARGO_CAPACITY + " ks.";
     saveVehicle(status, task, id);
@@ -239,7 +239,7 @@
         return;
       }
 
-      show("na cestě", target.lineFaultLabel + " · " + (job.route.distanceM / 1000).toFixed(2) +
+      show("na cestě", ([target.fromName,target.toName].filter(Boolean).join(" → ")||"Úsek vedení") + " · " + target.lineFaultLabel + " · " + (job.route.distanceM / 1000).toFixed(2) +
         " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".", id);
       if (!await animate(job.route, id)) throw new Error("Trasa k poruše vedení není průjezdná.");
       state.position = job.point.slice();
@@ -258,7 +258,7 @@
         await returnHome(basePoint, state.position, undefined, id);
         return;
       }
-      show("opravuje vedení", target.lineFaultLabel + " · " + job.seconds + " s · spotřeba " +
+      show("opravuje vedení", ([target.fromName,target.toName].filter(Boolean).join(" → ")||"Úsek vedení") + " · " + target.lineFaultLabel + " · " + job.seconds + " s · spotřeba " +
         job.parts + " ks · kufr " + latestVehicle.cargoParts + "/" + CARGO_CAPACITY + ".", id);
       await new Promise(resolve => setTimeout(resolve, job.seconds * 1000));
       const result = await window.WorldElectricalNetwork.repairPowerLine(target.id, id);

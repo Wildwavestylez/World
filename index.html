@@ -561,7 +561,7 @@ function renderElectricianBaseFleet() {
         ? "🚛 Ve vozovém parku máš "+powerLineTrucks.length+" automatů na opravu elektrického vedení."
         : "Servisní auto elektrického vedení zatím není zakoupené.";
     if(powerLineTask) powerLineTask.textContent=powerLineTruck
-        ? "Automaticky vyjíždí k poruchám vedení. Vezme až 10 součástek pro elektrické vedení a doplňuje je ze skladu. Rychlost podle stavu silnice: červená 20, oranžová 45, zelená 80 km/h (stejně jako LIAZ)."
+        ? (powerLineTrucks.map(v=>v.currentTask).filter(Boolean).join(" | ")||"Automaticky vyjíždí k poruchám vedení. Vezme až 10 součástek pro elektrické vedení a doplňuje je ze skladu.")
         : "Po zakoupení bude automaticky opravovat poruchy vedení. Kapacita nákladu je 10 součástek. Rychlost podle stavu silnice: červená 20, oranžová 45, zelená 80 km/h (stejně jako LIAZ).";
     const powerLineButton=document.getElementById("buyElectricianPowerLineTruckButton");
     if(powerLineButton) {
@@ -573,6 +573,8 @@ function renderElectricianBaseFleet() {
         const type=name.toLowerCase()+"-powerline-service";
         const owned=electricianBaseState.vehicles.filter(v=>v.type===type&&v.purchased===true);
         const status=document.getElementById("electrician"+name+"Status");
+        const task=document.getElementById("electrician"+name+"Task");
+        if(task&&owned.length) task.textContent=owned.map(v=>v.currentTask).filter(Boolean).join(" | ")||task.textContent;
         if(status) status.textContent=owned.length?name+" ve flotile: "+owned.length+" ks.":"Zatím není zakoupená.";
         const button=document.getElementById("buyElectrician"+name+"Button");
         if(button){button.disabled=false;button.textContent="Koupit další "+name+" – "+(name==="Fabia"?"50 000":"150 000")+" Kč";button.style.opacity="1";}
@@ -2060,8 +2062,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20261224-2"></script>
-<script src="./electrical-network.js?v=20261224-2"></script>
+<script src="./settlements.js?v=20261224-3"></script>
+<script src="./electrical-network.js?v=20261224-3"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -2069,11 +2071,11 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20261224-2"></script>
-<script src="./scrap-system.js?v=20261224-2"></script>
-<script src="./electrician-felicia.js?v=20261224-2"></script>
-<script src="./electrician-powerline-truck.js?v=20261224-2"></script>
-<script src="./electrician-fabia.js?v=20261224-2"></script>
-<script src="./electrician-caddy.js?v=20261224-2"></script>
+<script src="./road-loader.js?v=20261224-3"></script>
+<script src="./scrap-system.js?v=20261224-3"></script>
+<script src="./electrician-felicia.js?v=20261224-3"></script>
+<script src="./electrician-powerline-truck.js?v=20261224-3"></script>
+<script src="./electrician-fabia.js?v=20261224-3"></script>
+<script src="./electrician-caddy.js?v=20261224-3"></script>
 </body>
 </html>
