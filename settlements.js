@@ -24,6 +24,9 @@
     const transformerMarkers = new Map();
     const transformerStates = new Map();
     const knownSettlements = new Map();
+    const inactiveSettlementsByCell = new Map();
+    const inactiveSettlementCellById = new Map();
+    let transformerVersion = 0;
     const scannedTiles = new Set();
     const pendingTiles = new Map();
     let dbPromise = null;
@@ -277,8 +280,9 @@
     }
 
     function showTransformer(item) {
-        if (!currentMap || !isInhabitedSettlement(item) || transformerMarkers.has(item.id) || !isInsideTerritory(item)) return;
         const saved = transformerStates.get(item.id);
+        if (transformerMarkers.has(item.id)) return saved?.coordinates || transformerPosition(item);
+        if (!currentMap || !isInhabitedSettlement(item) || !isInsideTerritory(item)) return null;
         const position = saved?.coordinates || transformerPosition(item);
         const popup = () => '<div style="min-width:190px;font-family:Arial,sans-serif"><b style="font-size:15px">⚡ Herní trafostanice</b><br>' +
             '<span style="color:#66717d;font-size:12px">Zásobuje oblast: ' + escapeHtml(item.name) + '</span><br>' +
@@ -291,10 +295,11 @@
         marker.addTo(currentMap);
         transformerMarkers.set(item.id, marker);
         if (!saved) {
-            const state = { id: item.id, settlementId: item.id, coordinates: position, status: "damaged", generated: true, createdAt: Date.now() };
+            const state = { id: item.id, settlementId: item.id, coordinates: position, status: "damaged", generated: true, createdAt: Date.now(), _version: ++transformerVersion };
             transformerStates.set(item.id, state);
             putMany(STORE_TRANSFORMERS, [state]).catch(error => console.warn("WORLD SETTLEMENTS: trafostanici se nepodařilo uložit:", error));
         }
+        return position;
     }
     function isInsideTerritory(item) {
         const polygon = currentTerritory;
@@ -311,9 +316,40 @@
         return inside;
     }
 
+    function settlementCellKey(item) {
+        return Math.floor(item.lat / TILE_SIZE) + ":" + Math.floor(item.lon / TILE_SIZE);
+    }
+    function indexInactiveSettlement(item) {
+        if (!isInhabitedSettlement(item) || markers.has(item.id) || inactiveSettlementCellById.has(item.id)) return;
+        const key = settlementCellKey(item);
+        if (!inactiveSettlementsByCell.has(key)) inactiveSettlementsByCell.set(key, new Set());
+        inactiveSettlementsByCell.get(key).add(item);
+        inactiveSettlementCellById.set(item.id, key);
+    }
+    function unindexInactiveSettlement(item) {
+        const key = inactiveSettlementCellById.get(item.id);
+        if (!key) return;
+        const cell = inactiveSettlementsByCell.get(key);
+        if (cell) {
+            cell.delete(item);
+            if (!cell.size) inactiveSettlementsByCell.delete(key);
+        }
+        inactiveSettlementCellById.delete(item.id);
+    }
+    function electricalItem(item, transformerCoordinates) {
+        return {
+            ...item,
+            transformerCoordinates: transformerCoordinates ||
+                transformerStates.get(item.id)?.coordinates || transformerPosition(item)
+        };
+    }
     function showSettlement(item) {
         // Pojmenované lokality ponecháme v cache, ale na herní mapě je nezobrazujeme: často jde o pole, lesy nebo pomístní názvy bez samostatného osídlení.
-        if (!currentMap || !isInhabitedSettlement(item) || markers.has(item.id) || !isInsideTerritory(item)) return;
+        if (markers.has(item.id)) return null;
+        if (!currentMap || !isInhabitedSettlement(item) || !isInsideTerritory(item)) {
+            indexInactiveSettlement(item);
+            return null;
+        }
         const marker = L.marker([item.lat, item.lon], {
             icon: markerIcon(item.tags.place),
             keyboard: true,
@@ -321,22 +357,63 @@
         }).bindPopup(() => popupHtml(item), { maxWidth: 300 });
         marker.addTo(currentMap);
         markers.set(item.id, marker);
-        showTransformer(item);
+        unindexInactiveSettlement(item);
+        return electricalItem(item, showTransformer(item));
     }
-
-    function refreshVisibleMarkers() {
-        for (const item of knownSettlements.values()) showSettlement(item);
-        if (window.WorldElectricalNetwork) window.WorldElectricalNetwork.sync(
-            Array.from(knownSettlements.values())
-                .filter(item => isInhabitedSettlement(item) && isInsideTerritory(item))
-                .map(item => ({
-                    ...item,
-                    transformerCoordinates: transformerStates.get(item.id)?.coordinates || transformerPosition(item)
-                })),
-            currentMap
-        );
-        setStatus("Obce: " + markers.size.toLocaleString("cs-CZ") +
-            " objevených sídel v území · data uložena v tomto zařízení.");
+    function inactiveSettlementsInBounds(bounds) {
+        const result = [];
+        if (!bounds) return result;
+        const margin = TILE_SIZE;
+        const minLat = Math.floor((bounds.south - margin) / TILE_SIZE);
+        const maxLat = Math.floor((bounds.north + margin) / TILE_SIZE);
+        const minLon = Math.floor((bounds.west - margin) / TILE_SIZE);
+        const maxLon = Math.floor((bounds.east + margin) / TILE_SIZE);
+        for (let lat = minLat; lat <= maxLat; lat++) {
+            for (let lon = minLon; lon <= maxLon; lon++) {
+                const cell = inactiveSettlementsByCell.get(lat + ":" + lon);
+                if (cell) result.push(...cell);
+            }
+        }
+        return result;
+    }
+    function refreshVisibleMarkers(options = {}) {
+        const full = options.full === true;
+        const candidates = full
+            ? Array.from(knownSettlements.values())
+            : (options.candidates || inactiveSettlementsInBounds(options.dirtyBounds));
+        const added = [];
+        const fullElectricalItems = [];
+        for (const item of candidates) {
+            if (!isInhabitedSettlement(item)) continue;
+            if (full && markers.has(item.id)) {
+                if (isInsideTerritory(item)) fullElectricalItems.push(electricalItem(item));
+                continue;
+            }
+            const shown = showSettlement(item);
+            if (shown) {
+                added.push(shown);
+                if (full) fullElectricalItems.push(shown);
+            }
+        }
+        if (window.WorldElectricalNetwork) {
+            if (full) window.WorldElectricalNetwork.sync(fullElectricalItems, currentMap);
+            else if (added.length && typeof window.WorldElectricalNetwork.syncDelta === "function") {
+                window.WorldElectricalNetwork.syncDelta(added, currentMap);
+            } else if (added.length) {
+                // Compatibility fallback if an older electrical script is cached.
+                window.WorldElectricalNetwork.sync(
+                    Array.from(knownSettlements.values())
+                        .filter(item => markers.has(item.id))
+                        .map(item => electricalItem(item)),
+                    currentMap
+                );
+            }
+        }
+        if (full || added.length) {
+            setStatus("Obce: " + markers.size.toLocaleString("cs-CZ") +
+                " objevených sídel v území · data uložena v tomto zařízení.");
+        }
+        return added;
     }
 
     function tileId(lat, lon) {
@@ -409,7 +486,7 @@
                     await putMany(STORE_SETTLEMENTS, settlements);
                     scannedTiles.add(id);
                     await putMany(STORE_SCANNED, [{ id, scannedAt: Date.now(), count: settlements.length }]);
-                    refreshVisibleMarkers();
+                    refreshVisibleMarkers({ candidates: settlements });
                 } catch (error) {
                     console.warn("WORLD SETTLEMENTS: oblast se nepodařilo načíst:", error);
                     setStatus("Obce: načtení oblasti se nezdařilo; zkusím to znovu později.", true);
@@ -430,8 +507,11 @@
             ]);
             settlements.forEach(item => knownSettlements.set(item.id, item));
             tiles.forEach(item => scannedTiles.add(item.id));
-            transformers.forEach(item => transformerStates.set(item.id, item));
-            refreshVisibleMarkers();
+            transformers.forEach(item => {
+                transformerStates.set(item.id, item);
+                transformerVersion = Math.max(transformerVersion, Number(item._version) || 0);
+            });
+            refreshVisibleMarkers({ full: true });
             setStatus("Obce: databáze připravena · " + knownSettlements.size.toLocaleString("cs-CZ") + " sídel v místní cache.");
         } catch (error) {
             console.warn("WORLD SETTLEMENTS: inicializace selhala:", error);
@@ -442,17 +522,26 @@
     window.WorldSettlements = {
         getSettlements() { return Array.from(knownSettlements.values()).filter(isInhabitedSettlement); },
         getTransformers() { return Array.from(transformerStates.values()).map(item => ({...item})); },
-        scanExpansionPoint(point, territory, leafletMap) {
+        getTransformersSince(version) {
+            return {
+                items: Array.from(transformerStates.values())
+                    .filter(item => (Number(item._version) || 0) > (Number(version) || 0))
+                    .map(item => ({...item})),
+                version: transformerVersion
+            };
+        },
+        scanExpansionPoint(point, territory, leafletMap, dirtyBounds) {
             if (!Array.isArray(point) || point.length < 2) return;
             if (Array.isArray(territory)) currentTerritory = territory;
             if (leafletMap) currentMap = leafletMap;
             enqueueAround(Number(point[0]), Number(point[1]));
-            refreshVisibleMarkers();
+            if (dirtyBounds) refreshVisibleMarkers({ dirtyBounds });
+            else refreshVisibleMarkers({ full: true });
         },
         refresh(territory, leafletMap) {
             if (Array.isArray(territory)) currentTerritory = territory;
             if (leafletMap) currentMap = leafletMap;
-            refreshVisibleMarkers();
+            refreshVisibleMarkers({ full: true });
         }
     };
 

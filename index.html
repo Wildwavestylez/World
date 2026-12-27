@@ -845,7 +845,17 @@ document.getElementById("startLocationInput").addEventListener("keydown", event 
         let populationRequestInFlight = false;
         let lastPopulationRequestAt = 0;
         let populationManifestPromise = null;
-        const populationCountryArchives = new Map();
+        // Decoded WorldPop tiles are cached with row prefix sums. A tile is
+        // decompressed once, then reused until the LRU byte budget evicts it.
+        const populationTileCache = new Map();
+        let populationTileCacheBytes = 0;
+        const POPULATION_TILE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+        // Per-tile subtotals from the last successful calculation. Only tiles
+        // crossed by the old or new boundary are recalculated; interior and
+        // exterior tiles keep their subtotal.
+        let populationTileResults = new Map();
+        let populationPreviousPolygon = null;
+        let populationLastTotal = null;
         let populationApiAvailable = true;
 
 
@@ -1624,8 +1634,33 @@ function getDirectionalGrowthMultiplier(angleDegrees, balanced) {
 }
 
 let scrapScanBoundary = null;
+// Bounds of boundary edges changed since the last subsystem delta. Roads,
+// settlements and scrap use this to inspect only the newly changed strip
+// instead of rescanning the whole territory every 15 turns.
+let pendingTerritoryDirtyBounds = null;
+function markTerritoryDirty(points) {
+    for (const point of points || []) {
+        if (!Array.isArray(point) || point.length < 2) continue;
+        const lat = Number(point[0]), lon = Number(point[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        if (!pendingTerritoryDirtyBounds) {
+            pendingTerritoryDirtyBounds = { south: lat, north: lat, west: lon, east: lon };
+        } else {
+            pendingTerritoryDirtyBounds.south = Math.min(pendingTerritoryDirtyBounds.south, lat);
+            pendingTerritoryDirtyBounds.north = Math.max(pendingTerritoryDirtyBounds.north, lat);
+            pendingTerritoryDirtyBounds.west = Math.min(pendingTerritoryDirtyBounds.west, lon);
+            pendingTerritoryDirtyBounds.east = Math.max(pendingTerritoryDirtyBounds.east, lon);
+        }
+    }
+}
+function takeTerritoryDirtyBounds() {
+    const bounds = pendingTerritoryDirtyBounds;
+    pendingTerritoryDirtyBounds = null;
+    return bounds;
+}
 
 function expandPolygon() {
+    let territoryDirtyBoundsForTurn = null;
     if(!scrapScanBoundary && Array.isArray(polygonPoints)) scrapScanBoundary=polygonPoints.map(p=>p.slice());
     turn++;
 
@@ -1720,6 +1755,7 @@ function expandPolygon() {
                 }
                 expansionWave.anchorIndex = retainedAnchorIndex;
             }
+            markTerritoryDirty(original.filter(point=>!trimmed.includes(point)).concat([original[notch.start],original[notch.end]]).map(p=>unprojectPoint(p,cosLat)));
             polygonPoints=trimmed.map(p=>unprojectPoint(p,cosLat));
             polygon.setLatLngs(polygonPoints);
             updateExpansionWaveHighlight();
@@ -1766,14 +1802,24 @@ function expandPolygon() {
             }
         }
         const previousBoundary=polygonPoints.map(p=>p.slice());
+        markTerritoryDirty([
+            previousBoundary[(index-1+previousBoundary.length)%previousBoundary.length],
+            previousBoundary[index],
+            previousBoundary[(index+1)%previousBoundary.length],
+            unprojectPoint(candidate[index],cosLat)
+        ]);
         polygonPoints=working.map(p=>unprojectPoint(p,cosLat));
         polygon.setLatLngs(polygonPoints);
         updateExpansionWaveHighlight();
         // Šrot generujeme jen v nově získaném pásu, ne v již vlastněném území.
         if(turn%15===0){
-            if(window.WorldRoads && typeof window.WorldRoads.onTerritoryExpanded==="function") window.WorldRoads.onTerritoryExpanded();
+            territoryDirtyBoundsForTurn = takeTerritoryDirtyBounds();
+            let activatedSegments = [];
+            if(window.WorldRoads && typeof window.WorldRoads.onTerritoryExpanded==="function") {
+                activatedSegments = window.WorldRoads.onTerritoryExpanded(territoryDirtyBoundsForTurn) || [];
+            }
             if(window.WorldScrap && typeof window.WorldScrap.onTerritoryExpanded==="function"){
-                window.WorldScrap.onTerritoryExpanded(scrapScanBoundary || previousBoundary);
+                window.WorldScrap.onTerritoryExpanded(scrapScanBoundary || previousBoundary, activatedSegments);
                 scrapScanBoundary=polygonPoints.map(p=>p.slice());
             }
         }
@@ -1796,7 +1842,9 @@ function expandPolygon() {
     }
     // Sídla objevujeme postupně podle postupu hranice, ne načtením celé oblasti naráz.
     if (turn % 15 === 0 && window.WorldSettlements) {
-        window.WorldSettlements.scanExpansionPoint(polygonPoints[currentIndex], polygonPoints, map);
+        window.WorldSettlements.scanExpansionPoint(
+            polygonPoints[currentIndex], polygonPoints, map,
+            territoryDirtyBoundsForTurn || takeTerritoryDirtyBounds());
     }
     // Ukládáme po každém tahu, i když se vrchol v tomto tahu nepodařilo posunout.
     saveGameState();
@@ -1892,6 +1940,136 @@ function tickTaxIncome() {
 loadWallet();
 renderGaragePanel();
 
+function populationPolygonEdges(points) {
+    const edges = [];
+    for (let i = 0; i < points.length; i++) {
+        const a = points[i], b = points[(i + 1) % points.length];
+        edges.push({
+            lat1: Number(a[0]), lon1: Number(a[1]),
+            lat2: Number(b[0]), lon2: Number(b[1]),
+            south: Math.min(Number(a[0]), Number(b[0])),
+            north: Math.max(Number(a[0]), Number(b[0])),
+            west: Math.min(Number(a[1]), Number(b[1])),
+            east: Math.max(Number(a[1]), Number(b[1]))
+        });
+    }
+    return edges;
+}
+
+function populationTileBounds(tile) {
+    const south = tile.north + tile.height * tile.pixelHeight;
+    const east = tile.west + tile.width * tile.pixelWidth;
+    return {
+        south: Math.min(south, tile.north), north: Math.max(south, tile.north),
+        west: Math.min(tile.west, east), east: Math.max(tile.west, east)
+    };
+}
+
+function populationEdgeTouchesTile(edge, bounds) {
+    return edge.south <= bounds.north && edge.north >= bounds.south &&
+        edge.west <= bounds.east && edge.east >= bounds.west;
+}
+
+async function loadPopulationTile(code, tile) {
+    const tileUrl = "https://raw.githubusercontent.com/Wildwavestylez/World/population-data/" + code + "/" + tile.file;
+    let entry = populationTileCache.get(tileUrl);
+    if (entry) {
+        entry.lastUsed = Date.now();
+        return entry.promise;
+    }
+    entry = { lastUsed: Date.now(), bytes: 0, promise: null };
+    entry.promise = (async () => {
+        const response = await fetch(tileUrl, { cache: "force-cache" });
+        if (!response.ok) throw new Error(tile.file + ": HTTP " + response.status);
+        const gzBytes = await response.arrayBuffer();
+        const rawStream = new Blob([gzBytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        const rawBuffer = await new Response(rawStream).arrayBuffer();
+        const values = new Float32Array(rawBuffer);
+        const expected = tile.width * tile.height;
+        if (values.length < expected) throw new Error("Neúplná populační dlaždice: " + tile.file);
+        // Row prefix sums let a scanline interval be summed in O(1), instead
+        // of visiting every 100 m cell inside the territory.
+        const rowPrefix = new Float64Array(tile.height * (tile.width + 1));
+        const rowCounts = new Uint32Array(tile.height * (tile.width + 1));
+        let total = 0, cells = 0;
+        for (let row = 0; row < tile.height; row++) {
+            let rowTotal = 0, rowCells = 0;
+            const valueBase = row * tile.width;
+            const prefixBase = row * (tile.width + 1);
+            for (let col = 0; col < tile.width; col++) {
+                const value = values[valueBase + col];
+                if (Number.isFinite(value) && value > 0) {
+                    rowTotal += value;
+                    rowCells++;
+                }
+                rowPrefix[prefixBase + col + 1] = rowTotal;
+                rowCounts[prefixBase + col + 1] = rowCells;
+            }
+            total += rowTotal;
+            cells += rowCells;
+        }
+        const decoded = { values, rowPrefix, rowCounts, total, cells };
+        entry.bytes = values.byteLength + rowPrefix.byteLength + rowCounts.byteLength;
+        populationTileCacheBytes += entry.bytes;
+        // LRU eviction: subtotals stay cached even if decoded data is evicted;
+        // a later boundary change simply reloads that one tile.
+        while (populationTileCacheBytes > POPULATION_TILE_CACHE_MAX_BYTES && populationTileCache.size > 1) {
+            let oldestUrl = null, oldestUsed = Infinity;
+            for (const [url, candidate] of populationTileCache) {
+                if (url !== tileUrl && candidate.bytes > 0 && candidate.lastUsed < oldestUsed) {
+                    oldestUsed = candidate.lastUsed;
+                    oldestUrl = url;
+                }
+            }
+            if (!oldestUrl) break;
+            populationTileCacheBytes -= populationTileCache.get(oldestUrl).bytes || 0;
+            populationTileCache.delete(oldestUrl);
+        }
+        return decoded;
+    })().catch(error => {
+        populationTileCache.delete(tileUrl);
+        throw new Error("Stažení dlaždice " + tile.file + " selhalo: " + error.message);
+    });
+    populationTileCache.set(tileUrl, entry);
+    return entry.promise;
+}
+
+async function populationTileSubtotal(decoded, tile, polygon, edges) {
+    const bounds = populationTileBounds(tile);
+    // Scanline intersections can lie outside the tile while the interval
+    // between them covers it, so select by latitude overlap, not tile bbox.
+    const relevantEdges = edges.filter(edge => edge.south <= bounds.north && edge.north >= bounds.south);
+    if (!relevantEdges.length) {
+        const center = [(bounds.south + bounds.north) / 2, (bounds.west + bounds.east) / 2];
+        return isPointInPolygon(center, polygon)
+            ? { population: decoded.total, cells: decoded.cells }
+            : { population: 0, cells: 0 };
+    }
+    let population = 0, cells = 0;
+    for (let row = 0; row < tile.height; row++) {
+        const lat = tile.north + (row + 0.5) * tile.pixelHeight;
+        const intersections = [];
+        for (const edge of relevantEdges) {
+            if ((edge.lat1 > lat) === (edge.lat2 > lat)) continue;
+            const fraction = (lat - edge.lat1) / (edge.lat2 - edge.lat1);
+            intersections.push(edge.lon1 + fraction * (edge.lon2 - edge.lon1));
+        }
+        if (intersections.length < 2) continue;
+        intersections.sort((a, b) => a - b);
+        const prefixBase = row * (tile.width + 1);
+        for (let i = 0; i + 1 < intersections.length; i += 2) {
+            const west = intersections[i], east = intersections[i + 1];
+            const firstCol = Math.max(0, Math.ceil((west - tile.west) / tile.pixelWidth - 0.5));
+            const lastCol = Math.min(tile.width - 1, Math.floor((east - tile.west) / tile.pixelWidth - 0.5));
+            if (lastCol < firstCol) continue;
+            population += decoded.rowPrefix[prefixBase + lastCol + 1] - decoded.rowPrefix[prefixBase + firstCol];
+            cells += decoded.rowCounts[prefixBase + lastCol + 1] - decoded.rowCounts[prefixBase + firstCol];
+        }
+        if (row % 128 === 127) await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    return { population, cells };
+}
+
 async function refreshPopulationEstimate(force = false) {
      if (awaitingStartingLocation) return;
      const now = Date.now();
@@ -1899,19 +2077,28 @@ async function refreshPopulationEstimate(force = false) {
      if (!force && now - lastPopulationRequestAt < POPULATION_REFRESH_MS) return;
      if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
 
+     const polygon = polygonPoints.map(point => point.slice());
+     const unchanged = populationPreviousPolygon &&
+         populationPreviousPolygon.length === polygon.length &&
+         populationPreviousPolygon.every((point, index) =>
+             point[0] === polygon[index][0] && point[1] === polygon[index][1]);
+     if (unchanged && populationLastTotal !== null) {
+         lastPopulationRequestAt = now;
+         return;
+     }
+
      lastPopulationRequestAt = now;
      populationRequestInFlight = true;
      const output = document.getElementById("population");
      const statusOutput = document.getElementById("populationStatus");
-     output.textContent = "…";
-     statusOutput.textContent = "Populace: stahuji manifest z CDN…";
+     if (populationLastTotal === null) output.textContent = "…";
+     statusOutput.textContent = "Populace: přepočítávám jen změněné dlaždice…";
      output.title = "Načítám populační data WorldPop (2020)…";
 
      try {
          if (!("DecompressionStream" in window)) {
              throw new Error("Prohlížeč nepodporuje rozbalení gzip dat.");
          }
-         if (!window.JSZip) throw new Error("Knihovna pro ZIP není načtená.");
          if (!populationManifestPromise) {
              populationManifestPromise = fetch(POPULATION_MANIFEST_URL + "?v=pop-debug-3", { cache: "no-store" })
                  .then(response => {
@@ -1920,98 +2107,62 @@ async function refreshPopulationEstimate(force = false) {
                  });
          }
          const manifest = await populationManifestPromise;
-         const latitudes = polygonPoints.map(p => p[0]);
-         const longitudes = polygonPoints.map(p => p[1]);
+         const latitudes = polygon.map(p => p[0]);
+         const longitudes = polygon.map(p => p[1]);
          const bounds = {
              south: Math.min(...latitudes), north: Math.max(...latitudes),
              west: Math.min(...longitudes), east: Math.max(...longitudes)
          };
-         statusOutput.textContent = "Populace: manifest načten, hledám dlaždice…";
-         const countries = Object.entries(manifest.countries || {}).filter(([code, country]) =>
-             (country.tiles || []).some(tile => {
-                 const south = tile.north + tile.height * tile.pixelHeight;
-                 const east = tile.west + tile.width * tile.pixelWidth;
-                 return tile.west <= bounds.east && east >= bounds.west &&
-                        south <= bounds.north && tile.north >= bounds.south;
-             })
-         );
-
-         if (countries.length === 0) {
-             throw new Error("Manifest načten, ale pro aktuální oblast nebyla nalezena žádná populační dlaždice.");
-         }
-
-         statusOutput.textContent = "Populace: nalezeno " + countries.length + " oblastí, načítám rastry…";
+         const currentEdges = populationPolygonEdges(polygon);
+         const previousEdges = populationPreviousPolygon
+             ? populationPolygonEdges(populationPreviousPolygon) : [];
+         const nextResults = new Map(populationTileResults);
          let totalPopulation = 0;
          let scannedCells = 0;
-         const countedCells = new Set();
+         let recalculatedTiles = 0;
+         let candidateTiles = 0;
 
-         for (const [code, country] of countries) {
+         for (const [code, country] of Object.entries(manifest.countries || {})) {
              for (const tile of country.tiles || []) {
-                 const south = tile.north + tile.height * tile.pixelHeight;
-                 const east = tile.west + tile.width * tile.pixelWidth;
-                 if (tile.west > bounds.east || east < bounds.west ||
-                     south > bounds.north || tile.north < bounds.south) continue;
-
-                 // Stahujeme jen jednotlivé dlaždice protínající aktuální polygon,
-                 // ne celý archiv země (německý archiv má desítky MB).
-                 const tileUrl = "https://raw.githubusercontent.com/Wildwavestylez/World/population-data/" + code + "/" + tile.file;
-                 let tilePromise = populationCountryArchives.get(tileUrl);
-                 if (!tilePromise) {
-                     tilePromise = fetch(tileUrl, { cache: "force-cache" }).then(response => {
-                         if (!response.ok) throw new Error(tile.file + ": HTTP " + response.status);
-                         return response.arrayBuffer();
-                     }).catch(error => {
-                         populationCountryArchives.delete(tileUrl);
-                         throw new Error("Stažení dlaždice " + tile.file + " selhalo: " + error.message);
-                     });
-                     populationCountryArchives.set(tileUrl, tilePromise);
+                 const tileBounds = populationTileBounds(tile);
+                 if (tileBounds.west > bounds.east || tileBounds.east < bounds.west ||
+                     tileBounds.south > bounds.north || tileBounds.north < bounds.south) continue;
+                 candidateTiles++;
+                 const key = code + ":" + tile.file;
+                 const boundaryChanged =
+                     currentEdges.some(edge => populationEdgeTouchesTile(edge, tileBounds)) ||
+                     previousEdges.some(edge => populationEdgeTouchesTile(edge, tileBounds));
+                 let result = nextResults.get(key);
+                 if (!result || boundaryChanged || !populationPreviousPolygon) {
+                     const decoded = await loadPopulationTile(code, tile);
+                     result = await populationTileSubtotal(decoded, tile, polygon, currentEdges);
+                     nextResults.set(key, result);
+                     recalculatedTiles++;
+                     await new Promise(resolve => setTimeout(resolve, 0));
                  }
-                 const gzBytes = await tilePromise;
-                 const rawStream = new Blob([gzBytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-                 const rawBuffer = await new Response(rawStream).arrayBuffer();
-                 const values = new Float32Array(rawBuffer);
-                 const expected = tile.width * tile.height;
-                 if (values.length < expected) {
-                     console.warn("Neúplná populační dlaždice:", tile.file);
-                     continue;
-                 }
-
-                 for (let row = 0; row < tile.height; row++) {
-                     const lat = tile.north + (row + 0.5) * tile.pixelHeight;
-                     if (lat < bounds.south || lat > bounds.north) continue;
-                     for (let col = 0; col < tile.width; col++) {
-                         const lng = tile.west + (col + 0.5) * tile.pixelWidth;
-                         if (lng < bounds.west || lng > bounds.east) continue;
-                         const value = values[row * tile.width + col];
-                         if (!Number.isFinite(value) || value < 0) continue;
-
-                         const cellId = country.iso3 + ":" +
-                             (tile.sourceRowOffset + row) + ":" +
-                             (tile.sourceColOffset + col);
-                         if (countedCells.has(cellId)) continue;
-                         countedCells.add(cellId);
-                         if (isPointInPolygon([lat, lng], polygonPoints)) {
-                             totalPopulation += value;
-                             scannedCells++;
-                         }
-                     }
-                 }
-                 statusOutput.textContent = "Populace: " + scannedCells.toLocaleString("cs-CZ") +
-                     " buněk zpracováno, načítám další dlaždice…";
-                 await new Promise(resolve => setTimeout(resolve, 0));
+                 totalPopulation += result.population;
+                 scannedCells += result.cells;
              }
          }
 
+         if (!candidateTiles) {
+             throw new Error("Manifest načten, ale pro aktuální oblast nebyla nalezena žádná populační dlaždice.");
+         }
          if (scannedCells === 0) {
              throw new Error("Dlaždice se načetly, ale uvnitř polygonu nebyly nalezeny žádné platné buňky.");
          }
+         populationTileResults = nextResults;
+         populationPreviousPolygon = polygon;
+         populationLastTotal = totalPopulation;
          output.textContent = Math.round(totalPopulation).toLocaleString("cs-CZ");
-         statusOutput.textContent = "Populace OK: " + scannedCells.toLocaleString("cs-CZ") + " buněk.";
+         statusOutput.textContent = "Populace OK: " + scannedCells.toLocaleString("cs-CZ") +
+             " buněk · přepočítáno " + recalculatedTiles + " dlaždic.";
+         statusOutput.style.color = "";
          output.title = "WorldPop 2020, přibližně 100 m. Započteno " +
-             scannedCells.toLocaleString("cs-CZ") + " populačních buněk; výsledek se obnovuje přibližně každou minutu.";
+             scannedCells.toLocaleString("cs-CZ") + " populačních buněk; přepočítávají se jen dlaždice u změněné hranice.";
      } catch (error) {
          console.warn("Populační data se nepodařilo načíst:", error);
-         output.textContent = "—";
+         if (populationLastTotal === null) output.textContent = "—";
          const message = "CHYBA POPULACE: " + error.message;
          statusOutput.textContent = message;
          statusOutput.style.color = "#b00020";
@@ -2062,8 +2213,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20261224-7"></script>
-<script src="./electrical-network.js?v=20261224-7"></script>
+<script src="./settlements.js?v=20261227-1"></script>
+<script src="./electrical-network.js?v=20261227-1"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -2071,8 +2222,8 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20261224-7"></script>
-<script src="./scrap-system.js?v=20261224-7"></script>
+<script src="./road-loader.js?v=20261227-1"></script>
+<script src="./scrap-system.js?v=20261227-1"></script>
 <script src="./electrician-felicia.js?v=20261224-7"></script>
 <script src="./electrician-powerline-truck.js?v=20261224-7"></script>
 <script src="./electrician-fabia.js?v=20261224-7"></script>

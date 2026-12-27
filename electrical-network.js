@@ -3,7 +3,26 @@
   "use strict";
   const DB = "world-electrical-network", STORE = "connections", META = "meta";
   const edges = new Map(), lines = new Map(), faults = new Map();
+  const edgeIdsByNode = new Map();
   let dbPromise = null, mapRef = null, queue = Promise.resolve(), currentNodes = new Map(), currentTransformerStates = new Map(), sourceId = null, edgesLoaded = false;
+  let cachedSupply = null, cachedState = null;
+  function invalidateState() { cachedSupply = null; cachedState = null; }
+  function indexEdge(edge) {
+    for (const nodeId of [edge.fromId, edge.toId]) {
+      if (!edgeIdsByNode.has(nodeId)) edgeIdsByNode.set(nodeId, new Set());
+      edgeIdsByNode.get(nodeId).add(edge.id);
+    }
+  }
+  function rebuildEdgeIndex() {
+    edgeIdsByNode.clear();
+    for (const edge of edges.values()) indexEdge(edge);
+  }
+  async function ensureEdgesLoaded() {
+    if (edgesLoaded) return;
+    (await all()).forEach(x => { if (x && x.id && x.fromId && x.toId) edges.set(x.id, x); });
+    rebuildEdgeIndex();
+    edgesLoaded = true;
+  }
 
   function db() {
     if (dbPromise) return dbPromise;
@@ -259,7 +278,16 @@
       : { lat: Number(b.transformerCoordinates[0]), lon: Number(b.transformerCoordinates[1]) };
     if (![from.lat, from.lon, to.lat, to.lon].every(Number.isFinite)) return;
     const positions = [[from.lat, from.lon], [to.lat, to.lon]];
+    const status = statusOf(edge);
+    const faultPoint = hasCoordinates(edge.fault)
+      ? [Number(edge.fault.lat), Number(edge.fault.lon)]
+      : [(from.lat + to.lat) / 2, (from.lon + to.lon) / 2];
+    const signature = [status, from.lat, from.lon, to.lat, to.lon,
+      edge.lineFaultType || "", edge.lineFaultLabel || "",
+      faultPoint[0], faultPoint[1]].join("|");
     let line = lines.get(edge.id);
+    if (line && line._worldRenderSignature === signature &&
+        line.options && line.options.pane === "worldElectricalNetworkPane") return;
 
     // Leaflet's setStyle() cannot change a layer's pane. Recreate older lines
     // that were originally added to overlayPane so they cannot be covered by polygons.
@@ -272,21 +300,16 @@
       line = L.polyline(positions, lineStyle(edge));
       line.addTo(mapRef);
       lines.set(edge.id, line);
+      line.bindPopup(() => popupHtml(edge));
     } else {
       line.setLatLngs(positions);
       line.setStyle(lineStyle(edge));
     }
-    line.bindPopup(popupHtml(edge));
+    line._worldRenderSignature = signature;
 
-    const status = statusOf(edge);
     const shouldShowFault = status === "red" || status === "orange";
     let marker = faults.get(edge.id);
     if (shouldShowFault) {
-      // Old line-fault records can contain only {status:"unrepaired"}.
-      // Never pass missing coordinates to Leaflet: place the marker at line midpoint.
-      const point = hasCoordinates(edge.fault)
-        ? { lat: Number(edge.fault.lat), lon: Number(edge.fault.lon) }
-        : { lat: (from.lat + to.lat) / 2, lon: (from.lon + to.lon) / 2 };
       const icon = L.divIcon({
         className: "world-power-fault",
         html: '<div style="width:27px;height:27px;border:2px solid white;border-radius:50%;background:' +
@@ -295,24 +318,24 @@
         iconSize: [31, 31], iconAnchor: [15, 15]
       });
       if (!marker) {
-        marker = L.marker([point.lat, point.lon], {
+        marker = L.marker(faultPoint, {
           pane: "markerPane", icon,
           title: edge.lineFaultLabel || "Porucha elektrického vedení",
           zIndexOffset: 700
         });
         faults.set(edge.id, marker);
         marker.addTo(mapRef);
+        marker.bindPopup(() => "<b>⚠️ Porucha elektrického vedení</b><br>" +
+          safe(edge.fromName) + " – " + safe(edge.toName) + "<br><b>" +
+          safe(edge.lineFaultLabel || "Porucha vedení") + "</b><br>Čeká na opravu · " +
+          Number(edge.lineRepairSeconds || 0) + " s · " +
+          Number(edge.lineSpareParts || 0) +
+          " součástek<br><small>Herně generovaná porucha.</small>");
       } else {
-        marker.setLatLng([point.lat, point.lon]);
+        marker.setLatLng(faultPoint);
         marker.setIcon(icon);
         if (!mapRef.hasLayer(marker)) marker.addTo(mapRef);
       }
-      marker.bindPopup("<b>⚠️ Porucha elektrického vedení</b><br>" +
-        safe(edge.fromName) + " – " + safe(edge.toName) + "<br><b>" +
-        safe(edge.lineFaultLabel || "Porucha vedení") + "</b><br>Čeká na opravu · " +
-        Number(edge.lineRepairSeconds || 0) + " s · " +
-        Number(edge.lineSpareParts || 0) +
-        " součástek<br><small>Herně generovaná porucha.</small>");
     } else if (marker) {
       if (mapRef.hasLayer(marker)) mapRef.removeLayer(marker);
       faults.delete(edge.id);
@@ -333,8 +356,8 @@
     if (!adjacency.has(rootId)) return supply;
     supply.set(rootId, 1);
     const queue = [rootId];
-    while (queue.length) {
-      const id = queue.shift(), current = supply.get(id) || 0;
+    for (let queueIndex = 0; queueIndex < queue.length; queueIndex++) {
+      const id = queue[queueIndex], current = supply.get(id) || 0;
       for (const next of adjacency.get(id) || []) {
         const candidate = Math.min(current, next.capacity);
         if (candidate > (supply.get(next.id) || 0)) {
@@ -369,10 +392,7 @@
   async function syncNow(items, map) {
     if (map) mapRef = map;
     if (!mapRef || !Array.isArray(items) || !items.length) return;
-    if (!edgesLoaded) {
-      (await all()).forEach(x => { if (x && x.id && x.fromId && x.toId) edges.set(x.id, x); });
-      edgesLoaded = true;
-    }
+    await ensureEdgesLoaded();
     const sorted = items.slice().sort((a, b) =>
       (Number(a.discoveredAt) || 0) - (Number(b.discoveredAt) || 0) || a.id.localeCompare(b.id));
     const meta = await getMeta("power-source");
@@ -436,11 +456,13 @@
       );
       const edge = makeEdge(candidates[0], item);
       edges.set(edge.id, edge);
+      indexEdge(edge);
       try {
         await put(edge);
         join(candidates[0].id, item.id);
       } catch (error) {
         edges.delete(edge.id);
+        rebuildEdgeIndex();
         throw error;
       }
     }
@@ -477,11 +499,124 @@
     }
     const allEdges = Array.from(edges.values());
     const supply = calculateSupply(sorted, allEdges, sourceId);
-    const transformerStates = new Map();
-    for (const item of sorted) transformerStates.set(item.id, await getTransformerRecord(item));
+    const missingTransformerItems = sorted.filter(item => !currentTransformerStates.has(item.id));
+    const loadedTransformerStates = await Promise.all(
+      missingTransformerItems.map(item => getTransformerRecord(item)));
+    missingTransformerItems.forEach((item, index) =>
+      currentTransformerStates.set(item.id, loadedTransformerStates[index]));
     for (const edge of allEdges) draw(edge, byId);
     renderStatus(sorted, allEdges, supply);
-    currentTransformerStates = transformerStates;
+    cachedSupply = supply;
+    cachedState = null;
+  }
+
+  async function syncDeltaNow(items, map) {
+    if (map) mapRef = map;
+    if (!mapRef || !Array.isArray(items) || !items.length) return;
+    if (!currentNodes.size) {
+      await syncNow(items, map);
+      return;
+    }
+    await ensureEdgesLoaded();
+    if (!sourceId) {
+      const meta = await getMeta("power-source");
+      sourceId = meta?.settlementId || null;
+    }
+    const addedItems = [];
+    const changedEdges = new Set();
+    const sourceComponent = new Set();
+    if (sourceId && currentNodes.has(sourceId)) {
+      const stack = [sourceId];
+      while (stack.length) {
+        const nodeId = stack.pop();
+        if (sourceComponent.has(nodeId)) continue;
+        sourceComponent.add(nodeId);
+        for (const edgeId of edgeIdsByNode.get(nodeId) || []) {
+          const edge = edges.get(edgeId);
+          if (!edge) continue;
+          stack.push(edge.fromId === nodeId ? edge.toId : edge.fromId);
+        }
+      }
+    }
+    for (const item of items) {
+      if (!item || !item.id || !Array.isArray(item.transformerCoordinates) ||
+          !Number.isFinite(Number(item.transformerCoordinates[0])) ||
+          !Number.isFinite(Number(item.transformerCoordinates[1]))) continue;
+      const existing = currentNodes.get(item.id);
+      if (existing) {
+        const old = existing.transformerCoordinates || [];
+        if (old[0] !== item.transformerCoordinates[0] || old[1] !== item.transformerCoordinates[1] ||
+            existing.name !== item.name || existing.population !== item.population) {
+          currentNodes.set(item.id, item);
+          for (const edgeId of edgeIdsByNode.get(item.id) || []) {
+            const edge = edges.get(edgeId);
+            if (edge) changedEdges.add(edge);
+          }
+        }
+        continue;
+      }
+      let parent = null, parentDistance = Infinity;
+      for (const candidate of currentNodes.values()) {
+        if (sourceComponent.size && !sourceComponent.has(candidate.id)) continue;
+        const distance = km(
+          { lat: item.transformerCoordinates[0], lon: item.transformerCoordinates[1] },
+          { lat: candidate.transformerCoordinates[0], lon: candidate.transformerCoordinates[1] });
+        if (distance < parentDistance) {
+          parentDistance = distance;
+          parent = candidate;
+        }
+      }
+      currentNodes.set(item.id, item);
+      addedItems.push(item);
+      if (!sourceComponent.size || parent) sourceComponent.add(item.id);
+      if (!sourceId) {
+        sourceId = item.id;
+        await putMeta({ id: "power-source", settlementId: sourceId, createdAt: Date.now() });
+      } else if (parent) {
+        let edge = null;
+        for (const edgeId of edgeIdsByNode.get(parent.id) || []) {
+          const candidate = edges.get(edgeId);
+          if (candidate && ((candidate.fromId === parent.id && candidate.toId === item.id) ||
+              (candidate.fromId === item.id && candidate.toId === parent.id))) {
+            edge = candidate;
+            break;
+          }
+        }
+        if (!edge) {
+          edge = makeEdge(parent, item);
+          edges.set(edge.id, edge);
+          indexEdge(edge);
+          await put(edge);
+        }
+        changedEdges.add(edge);
+      }
+    }
+    if (!addedItems.length && !changedEdges.size) return;
+    const transformerRecords = await Promise.all(addedItems.map(item => getTransformerRecord(item)));
+    addedItems.forEach((item, index) => currentTransformerStates.set(item.id, transformerRecords[index]));
+    for (const edge of changedEdges) {
+      const a = currentNodes.get(edge.fromId), b = currentNodes.get(edge.toId);
+      if (!a || !b) continue;
+      await applyInheritedLineWear(edge);
+      const from = { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] };
+      const to = { lat: b.transformerCoordinates[0], lon: b.transformerCoordinates[1] };
+      const changed = !edge.from || !edge.to ||
+        Math.abs(edge.from.lat - from.lat) > 1e-10 || Math.abs(edge.from.lon - from.lon) > 1e-10 ||
+        Math.abs(edge.to.lat - to.lat) > 1e-10 || Math.abs(edge.to.lon - to.lon) > 1e-10;
+      if (changed) {
+        edge.from = from; edge.to = to;
+        edge.lengthKm = Number(km(from, to).toFixed(3));
+        if (edge.fault) { edge.fault.lat = (from.lat + to.lat) / 2; edge.fault.lon = (from.lon + to.lon) / 2; }
+        await put(edge);
+      }
+      draw(edge, currentNodes);
+    }
+    const nodes = Array.from(currentNodes.values());
+    const allEdges = Array.from(edges.values());
+    const supply = calculateSupply(nodes, allEdges, sourceId);
+    renderStatus(nodes, allEdges, supply);
+    cachedSupply = supply;
+    cachedState = null;
   }
 
   window.WorldElectricalNetwork = {
@@ -490,6 +625,13 @@
         console.warn("WORLD ELECTRICAL NETWORK: první pokus selhal, opakuji:", error);
         return new Promise(resolve => setTimeout(resolve, 700)).then(() => syncNow(items, map))
           .catch(retryError => console.warn("WORLD ELECTRICAL NETWORK: opakovaný pokus selhal:", retryError));
+      });
+    },
+    syncDelta(items, map) {
+      queue = queue.then(() => syncDeltaNow(items, map)).catch(error => {
+        console.warn("WORLD ELECTRICAL NETWORK delta selhala, opakuji:", error);
+        return new Promise(resolve => setTimeout(resolve, 700)).then(() => syncDeltaNow(items, map))
+          .catch(retryError => console.warn("WORLD ELECTRICAL NETWORK delta opakovaně selhala:", retryError));
       });
     },
     retryConnections() {
@@ -522,8 +664,10 @@
       const allEdges = Array.from(edges.values());
       const nodes = Array.from(currentNodes.values());
       const supply = calculateSupply(nodes, allEdges, sourceId);
-      for (const item of allEdges) draw(item, currentNodes);
+      draw(edge, currentNodes);
       renderStatus(nodes, allEdges, supply);
+      cachedSupply = supply;
+      cachedState = null;
       return true;
     },
     getPowerLineRepairJobs() {
@@ -553,8 +697,10 @@
       const allEdges = Array.from(edges.values());
       const nodes = Array.from(currentNodes.values());
       const supply = calculateSupply(nodes, allEdges, sourceId);
-      for (const item of allEdges) draw(item, currentNodes);
+      draw(edge, currentNodes);
       renderStatus(nodes, allEdges, supply);
+      cachedSupply = supply;
+      cachedState = null;
       return { success: true, connection: { ...edge } };
     },
     getTransformerState(settlementId) {
@@ -580,13 +726,16 @@
       };
       await putMeta(repaired);
       currentTransformerStates.set(settlementId, repaired);
+      cachedState = null;
       return { success: true, transformer: { ...repaired } };
     },
     getState() {
+      if (cachedState) return cachedState;
       const nodes = Array.from(currentNodes.values());
       const connections = Array.from(edges.values());
-      const supply = calculateSupply(nodes, connections, sourceId);
-      return {
+      const supply = cachedSupply || calculateSupply(nodes, connections, sourceId);
+      cachedSupply = supply;
+      cachedState = {
         sourceId,
         connections,
         settlements: nodes.map(item => ({
@@ -596,6 +745,7 @@
         })),
         faultCount: connections.filter(x => statusOf(x) === "red").length
       };
+      return cachedState;
     }
   };
 })();

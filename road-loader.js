@@ -67,6 +67,10 @@
     const segmentStates = new Map();
     let segmentLayerById = new Map();
     const segmentObjects = new Map();
+    // Segments already downloaded but still outside the territory, indexed
+    // by midpoint. Territory growth checks only cells in the changed strip.
+    const inactiveSegmentsByCell = new Map();
+    const inactiveSegmentCellById = new Map();
     let roadGraph = new Map();
     let vehicleMarker = null;
     let vehicleBusy = false;
@@ -397,6 +401,11 @@
             tx.onabort = () => reject(tx.error || new Error("Uložení stavu silnice bylo přerušeno."));
         });
         segmentStates.set(id, condition);
+        const layer = segmentLayerById.get(id);
+        if (layer) {
+            const colors = { red: "#e53935", orange: "#f39c12", green: "#2e9d50" };
+            layer.setStyle({ color: colors[condition] || colors.red });
+        }
     }
 
     const splitWaysCache = new Map();
@@ -426,10 +435,47 @@
         segmentLayerById.set(segment.id, layer);
     }
 
+    function segmentCellKey(segment) {
+        const coords = segment.coordinates || [];
+        const mid = coords[Math.floor(coords.length / 2)] || [0, 0];
+        return Math.floor(mid[1] / TILE_DEGREES) + ":" + Math.floor(mid[0] / TILE_DEGREES);
+    }
+    function indexInactiveSegment(segment) {
+        if (segmentObjects.has(segment.id) || inactiveSegmentCellById.has(segment.id)) return;
+        const key = segmentCellKey(segment);
+        if (!inactiveSegmentsByCell.has(key)) inactiveSegmentsByCell.set(key, new Set());
+        inactiveSegmentsByCell.get(key).add(segment);
+        inactiveSegmentCellById.set(segment.id, key);
+    }
+    function unindexInactiveSegment(segment) {
+        const key = inactiveSegmentCellById.get(segment.id);
+        if (!key) return;
+        const cell = inactiveSegmentsByCell.get(key);
+        if (cell) {
+            cell.delete(segment);
+            if (!cell.size) inactiveSegmentsByCell.delete(key);
+        }
+        inactiveSegmentCellById.delete(segment.id);
+    }
+    function activateSegment(segment, activated) {
+        if (segmentObjects.has(segment.id)) return false;
+        unindexInactiveSegment(segment);
+        segmentObjects.set(segment.id, segment);
+        addSegmentToGraph(segment);
+        drawSegment(segment);
+        activated.push({
+            id: segment.id, highway: segment.highway,
+            coordinates: segment.coordinates.map(point => point.slice()),
+            lengthM: segment.lengthM,
+            condition: segmentStates.get(segment.id) || "red"
+        });
+        return true;
+    }
     function redrawRoads(waysToProcess = null) {
-        if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return;
-        let added = 0;
-        // Full cache scan is reserved for startup restore. Runtime updates process only newly fetched ways.
+        const activated = [];
+        if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return activated;
+        // Full cache scan is reserved for startup restore. Runtime updates
+        // process only newly fetched ways; active segments are never redrawn.
         const ways = waysToProcess === null ? allWays.values() : waysToProcess;
         for (const way of ways) {
             let segments = splitWaysCache.get(String(way.id));
@@ -438,25 +484,35 @@
                 splitWaysCache.set(String(way.id), segments);
             }
             for (const segment of segments) {
-                if (!segmentInsidePolygon(segment, polygonPoints)) continue;
-                if (segmentObjects.has(segment.id)) {
-                    // Existing segments remain in place; only refresh their color if their state changed.
-                    const layer = segmentLayerById.get(segment.id);
-                    if (layer) {
-                        const colors = { red: "#e53935", orange: "#f39c12", green: "#2e9d50" };
-                        layer.setStyle({ color: colors[segmentStates.get(segment.id) || "red"] || colors.red });
-                    }
-                    continue;
-                }
-                segmentObjects.set(segment.id, segment);
-                addSegmentToGraph(segment);
-                drawSegment(segment);
-                added++;
+                if (segmentObjects.has(segment.id)) continue;
+                if (segmentInsidePolygon(segment, polygonPoints)) activateSegment(segment, activated);
+                else indexInactiveSegment(segment);
             }
         }
         totalSegments = segmentObjects.size;
-        if (added && window.WorldScrap) window.WorldScrap.refresh();
-        if (typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
+        if (activated.length && typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
+        return activated;
+    }
+    function activateInactiveSegmentsInBounds(bounds) {
+        const activated = [];
+        if (!bounds || !Array.isArray(polygonPoints) || polygonPoints.length < 3) return activated;
+        const margin = TILE_DEGREES;
+        const minLat = Math.floor((bounds.south - margin) / TILE_DEGREES);
+        const maxLat = Math.floor((bounds.north + margin) / TILE_DEGREES);
+        const minLon = Math.floor((bounds.west - margin) / TILE_DEGREES);
+        const maxLon = Math.floor((bounds.east + margin) / TILE_DEGREES);
+        for (let lat = minLat; lat <= maxLat; lat++) {
+            for (let lon = minLon; lon <= maxLon; lon++) {
+                const cell = inactiveSegmentsByCell.get(lat + ":" + lon);
+                if (!cell) continue;
+                for (const segment of Array.from(cell)) {
+                    if (segmentInsidePolygon(segment, polygonPoints)) activateSegment(segment, activated);
+                }
+            }
+        }
+        totalSegments = segmentObjects.size;
+        if (activated.length && typeof polygon !== "undefined" && polygon.bringToFront) polygon.bringToFront();
+        return activated;
     }
 
     function graphNodeKey(point) {
@@ -1211,10 +1267,10 @@
                     }
                     totalWays = allWays.size;
                     if (newlyAddedWays.length) {
-                        redrawRoads(newlyAddedWays);
-                        // Spawn scrap only beside newly fetched OSM ways from territory growth.
-                        if (window.WorldScrap && typeof window.WorldScrap.onNewRoadWays === "function") {
-                            window.WorldScrap.onNewRoadWays(newlyAddedWays.map(way => String(way.id)));
+                        const activatedSegments = redrawRoads(newlyAddedWays);
+                        if (activatedSegments.length && window.WorldScrap &&
+                            typeof window.WorldScrap.onSegmentsActivated === "function") {
+                            window.WorldScrap.onSegmentsActivated(activatedSegments);
                         }
                     }
                     if (!vehicleBusy && baseState) maintenanceCycle();
@@ -1351,11 +1407,15 @@
     const MAX_DESTINATION_TERRAIN_M = 300;
 
     window.WorldRoads = {
-        onTerritoryExpanded() {
-            // Newly owned area can overlap already-cached OSM tiles. Re-check cached ways
-            // against the expanded polygon so roads inside those tiles become visible.
-            redrawRoads(allWays.values());
+        onTerritoryExpanded(dirtyBounds) {
+            // Only inactive segments near changed boundary edges can newly
+            // enter the territory. Without bounds (manual/full refresh),
+            // fall back to the startup-style full scan.
+            const activated = dirtyBounds
+                ? activateInactiveSegmentsInBounds(dirtyBounds)
+                : redrawRoads(allWays.values());
             scanPolygon();
+            return activated;
         },
         stopMulticarAutomation() {
             if (baseState) baseState.legacyMulticarSold = true;
