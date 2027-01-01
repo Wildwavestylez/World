@@ -115,24 +115,44 @@
     }
 
     const vehiclePositionSaveAt = new Map();
+    let vehiclePositionsCache = null;
+    let vehiclePositionsDirty = false;
+    let vehiclePositionsFlushTimer = null;
+    function flushVehiclePositions() {
+        if (!vehiclePositionsDirty || !vehiclePositionsCache) return;
+        vehiclePositionsDirty = false;
+        try {
+            localStorage.setItem(VEHICLE_POSITION_STORAGE_KEY, JSON.stringify(vehiclePositionsCache));
+        } catch (error) { console.warn("Nepodařilo se uložit polohu vozidla:", error); }
+    }
     function saveVehiclePosition(vehicleId, point, force = false) {
         if (!vehicleId || !Array.isArray(point) || point.length < 2 || !point.every(Number.isFinite)) return;
         const now = Date.now(), last = vehiclePositionSaveAt.get(String(vehicleId)) || 0;
         if (!force && now - last < 1000) return;
         vehiclePositionSaveAt.set(String(vehicleId), now);
-        try {
-            const saved = JSON.parse(localStorage.getItem(VEHICLE_POSITION_STORAGE_KEY) || "{}") || {};
-            saved[String(vehicleId)] = [Number(point[0]), Number(point[1])];
-            localStorage.setItem(VEHICLE_POSITION_STORAGE_KEY, JSON.stringify(saved));
-        } catch (error) { console.warn("Nepodařilo se uložit polohu vozidla:", error); }
+        if (!vehiclePositionsCache) {
+            try { vehiclePositionsCache = JSON.parse(localStorage.getItem(VEHICLE_POSITION_STORAGE_KEY) || "{}") || {}; }
+            catch (_) { vehiclePositionsCache = {}; }
+        }
+        vehiclePositionsCache[String(vehicleId)] = [Number(point[0]), Number(point[1])];
+        vehiclePositionsDirty = true;
+        if (force) { flushVehiclePositions(); return; }
+        if (!vehiclePositionsFlushTimer) {
+            vehiclePositionsFlushTimer = setTimeout(() => {
+                vehiclePositionsFlushTimer = null;
+                flushVehiclePositions();
+            }, 3000);
+        }
     }
+    window.addEventListener("beforeunload", flushVehiclePositions);
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") flushVehiclePositions();
+    });
 
     function clearVehiclePosition(vehicleId) {
-        try {
-            const saved = JSON.parse(localStorage.getItem(VEHICLE_POSITION_STORAGE_KEY) || "{}") || {};
-            delete saved[String(vehicleId)];
-            localStorage.setItem(VEHICLE_POSITION_STORAGE_KEY, JSON.stringify(saved));
-        } catch (_) {}
+        if (vehiclePositionsCache) delete vehiclePositionsCache[String(vehicleId)];
+        vehiclePositionsDirty = true;
+        flushVehiclePositions();
     }
 
     const statusNode = document.createElement("div");
@@ -427,13 +447,49 @@
         }
     }
 
+    // Road LOD/viewport culling: segment layers exist for the whole
+    // territory, but only those near the visible map are attached to the
+    // canvas layer group. Graph, routing and repair rules are unchanged.
+    let roadCullTimer = null;
+    let roadCullGeneration = 0;
+    function segmentInViewport(segment, bounds) {
+        if (!bounds) return true;
+        return (segment.coordinates || []).some(p => bounds.contains([p[1], p[0]]));
+    }
+    function cullRoadLayers() {
+        let bounds = null;
+        try { bounds = map.getBounds().pad(0.4); } catch (_) { return; }
+        const generation = ++roadCullGeneration;
+        const entries = Array.from(segmentLayerById.entries());
+        let index = 0;
+        (function step() {
+            if (generation !== roadCullGeneration) return;
+            const end = Math.min(entries.length, index + 600);
+            for (; index < end; index++) {
+                const [id, layer] = entries[index];
+                const segment = segmentObjects.get(id);
+                if (!segment) continue;
+                const show = segmentInViewport(segment, bounds);
+                if (show && !roadLayer.hasLayer(layer)) roadLayer.addLayer(layer);
+                else if (!show && roadLayer.hasLayer(layer)) roadLayer.removeLayer(layer);
+            }
+            if (index < entries.length) setTimeout(step, 0);
+        })();
+    }
+    map.on("moveend zoomend", () => {
+        if (roadCullTimer) clearTimeout(roadCullTimer);
+        roadCullTimer = setTimeout(cullRoadLayers, 150);
+    });
     function drawSegment(segment) {
         const condition = segmentStates.get(segment.id) || "red";
         const colors = { red: "#e53935", orange: "#f39c12", green: "#2e9d50" };
         const layer = L.polyline(segment.coordinates.map(p => [p[1], p[0]]), {
             color: colors[condition] || colors.red, weight: 4,
             opacity: 0.92, lineCap: "round", lineJoin: "round", interactive: false
-        }).addTo(roadLayer);
+        });
+        let bounds = null;
+        try { bounds = map.getBounds().pad(0.4); } catch (_) {}
+        if (segmentInViewport(segment, bounds)) layer.addTo(roadLayer);
         segmentLayerById.set(segment.id, layer);
     }
 

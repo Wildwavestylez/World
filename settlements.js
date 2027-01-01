@@ -35,6 +35,57 @@
     let statusNode = null;
     let currentTerritory = null;
     let currentMap = null;
+    let viewportListenerMap = null;
+    let cullTimer = null;
+    let cullGeneration = 0;
+    // Viewport culling: markers for a huge territory stay as objects, but
+    // only those near the visible map are attached to the DOM. Data,
+    // discovery and game rules are unchanged.
+    function viewportBounds() {
+        if (!currentMap || typeof currentMap.getBounds !== "function") return null;
+        try { return currentMap.getBounds().pad(0.35); } catch (_) { return null; }
+    }
+    function inViewport(lat, lon) {
+        const bounds = viewportBounds();
+        return !bounds || bounds.contains([lat, lon]);
+    }
+    function scheduleCull() {
+        if (cullTimer) clearTimeout(cullTimer);
+        cullTimer = setTimeout(cullMarkersToViewport, 120);
+    }
+    function ensureViewportListener() {
+        if (!currentMap || viewportListenerMap === currentMap) return;
+        viewportListenerMap = currentMap;
+        currentMap.on("moveend zoomend", scheduleCull);
+    }
+    function cullMarkersToViewport() {
+        if (!currentMap) return;
+        const generation = ++cullGeneration;
+        const bounds = viewportBounds();
+        if (!bounds) return;
+        const entries = [];
+        for (const [id, marker] of markers) {
+            const item = knownSettlements.get(id);
+            if (item) entries.push([marker, bounds.contains([item.lat, item.lon])]);
+        }
+        for (const [id, marker] of transformerMarkers) {
+            const item = knownSettlements.get(id);
+            if (!item) continue;
+            const pos = marker.getLatLng();
+            entries.push([marker, bounds.contains(pos) && !isTransformerComplete(item)]);
+        }
+        let index = 0;
+        (function step() {
+            if (generation !== cullGeneration) return;
+            const end = Math.min(entries.length, index + 400);
+            for (; index < end; index++) {
+                const [marker, show] = entries[index];
+                if (show && !currentMap.hasLayer(marker)) marker.addTo(currentMap);
+                else if (!show && currentMap.hasLayer(marker)) currentMap.removeLayer(marker);
+            }
+            if (index < entries.length) setTimeout(step, 0);
+        })();
+    }
 
     function getStatusNode() {
         if (statusNode) return statusNode;
@@ -307,7 +358,8 @@
             if (!item) continue;
             const hide = isTransformerComplete(item, supplyById);
             if (hide && currentMap.hasLayer(marker)) currentMap.removeLayer(marker);
-            else if (!hide && !currentMap.hasLayer(marker) && isInsideTerritory(item)) marker.addTo(currentMap);
+            else if (!hide && !currentMap.hasLayer(marker) && isInsideTerritory(item) &&
+                inViewport(marker.getLatLng().lat, marker.getLatLng().lng)) marker.addTo(currentMap);
         }
     }
 
@@ -324,7 +376,7 @@
             '<div style="margin-top:6px;font-size:12px"><b>Evidence opravy:</b> ' + transformerRepairEvidenceLabel(item, saved) + '</div>' +
             '<div style="margin-top:7px;color:#8a6a22;font-size:10px">Herně generovaný objekt · nikoli ověřená poloha skutečného transformátoru</div></div>';
         const marker = L.marker(position, { icon: transformerIcon(), keyboard: true, title: "Herní trafostanice – " + item.name, zIndexOffset: 500 }).bindPopup(popup, { maxWidth: 260 });
-        if (!isTransformerComplete(item)) marker.addTo(currentMap);
+        if (!isTransformerComplete(item) && inViewport(position[0], position[1])) marker.addTo(currentMap);
         transformerMarkers.set(item.id, marker);
         if (!saved) {
             const state = { id: item.id, settlementId: item.id, coordinates: position, status: "damaged", generated: true, createdAt: Date.now(), _version: ++transformerVersion };
@@ -389,7 +441,7 @@
             keyboard: true,
             title: item.name
         }).bindPopup(() => popupHtml(item), { maxWidth: 300 });
-        marker.addTo(currentMap);
+        if (inViewport(item.lat, item.lon)) marker.addTo(currentMap);
         markers.set(item.id, marker);
         unindexInactiveSettlement(item);
         return electricalItem(item, showTransformer(item));
@@ -564,7 +616,7 @@
             // Supply/transformer state changes asynchronously (line and
             // transformer repairs); re-check marker visibility regularly so
             // completed transformers disappear and faulty ones reappear.
-            setInterval(refreshTransformerVisibility, 3000);
+            setInterval(refreshTransformerVisibility, 6000);
             setStatus("Obce: databáze připravena · " + knownSettlements.size.toLocaleString("cs-CZ") + " sídel v místní cache.");
         } catch (error) {
             console.warn("WORLD SETTLEMENTS: inicializace selhala:", error);
@@ -586,14 +638,14 @@
         scanExpansionPoint(point, territory, leafletMap, dirtyBounds) {
             if (!Array.isArray(point) || point.length < 2) return;
             if (Array.isArray(territory)) currentTerritory = territory;
-            if (leafletMap) currentMap = leafletMap;
+            if (leafletMap) { currentMap = leafletMap; ensureViewportListener(); }
             enqueueAround(Number(point[0]), Number(point[1]));
             if (dirtyBounds) refreshVisibleMarkers({ dirtyBounds });
             else refreshVisibleMarkers({ full: true });
         },
         refresh(territory, leafletMap) {
             if (Array.isArray(territory)) currentTerritory = territory;
-            if (leafletMap) currentMap = leafletMap;
+            if (leafletMap) { currentMap = leafletMap; ensureViewportListener(); }
             refreshVisibleMarkers({ full: true });
         }
     };

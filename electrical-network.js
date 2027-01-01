@@ -6,6 +6,38 @@
   const edgeIdsByNode = new Map();
   let dbPromise = null, mapRef = null, queue = Promise.resolve(), currentNodes = new Map(), currentTransformerStates = new Map(), sourceId = null, edgesLoaded = false;
   let cachedSupply = null, cachedState = null;
+  let viewportListenerMap = null, cullTimer = null;
+  function viewportBounds() {
+    if (!mapRef || typeof mapRef.getBounds !== "function") return null;
+    try { return mapRef.getBounds().pad(0.35); } catch (_) { return null; }
+  }
+  function lineInViewport(positions) {
+    const bounds = viewportBounds();
+    return !bounds || positions.some(p => bounds.contains(p));
+  }
+  function cullToViewport() {
+    if (!mapRef) return;
+    const bounds = viewportBounds();
+    if (!bounds) return;
+    for (const line of lines.values()) {
+      const show = lineInViewport(line.getLatLngs());
+      if (show && !mapRef.hasLayer(line)) line.addTo(mapRef);
+      else if (!show && mapRef.hasLayer(line)) mapRef.removeLayer(line);
+    }
+    for (const marker of faults.values()) {
+      const show = bounds.contains(marker.getLatLng());
+      if (show && !mapRef.hasLayer(marker)) marker.addTo(mapRef);
+      else if (!show && mapRef.hasLayer(marker)) mapRef.removeLayer(marker);
+    }
+  }
+  function ensureViewportListener() {
+    if (!mapRef || viewportListenerMap === mapRef) return;
+    viewportListenerMap = mapRef;
+    mapRef.on("moveend zoomend", () => {
+      if (cullTimer) clearTimeout(cullTimer);
+      cullTimer = setTimeout(cullToViewport, 120);
+    });
+  }
   function invalidateState() { cachedSupply = null; cachedState = null; }
   function indexEdge(edge) {
     for (const nodeId of [edge.fromId, edge.toId]) {
@@ -298,7 +330,7 @@
     }
     if (!line) {
       line = L.polyline(positions, lineStyle(edge));
-      line.addTo(mapRef);
+      if (lineInViewport(positions)) line.addTo(mapRef);
       lines.set(edge.id, line);
       line.bindPopup(() => popupHtml(edge));
     } else {
@@ -324,7 +356,7 @@
           zIndexOffset: 700
         });
         faults.set(edge.id, marker);
-        marker.addTo(mapRef);
+        if (!viewportBounds() || viewportBounds().contains(faultPoint)) marker.addTo(mapRef);
         marker.bindPopup(() => "<b>⚠️ Porucha elektrického vedení</b><br>" +
           safe(edge.fromName) + " – " + safe(edge.toName) + "<br><b>" +
           safe(edge.lineFaultLabel || "Porucha vedení") + "</b><br>Čeká na opravu · " +
@@ -334,7 +366,7 @@
       } else {
         marker.setLatLng(faultPoint);
         marker.setIcon(icon);
-        if (!mapRef.hasLayer(marker)) marker.addTo(mapRef);
+        if (!mapRef.hasLayer(marker) && (!viewportBounds() || viewportBounds().contains(faultPoint))) marker.addTo(mapRef);
       }
     } else if (marker) {
       if (mapRef.hasLayer(marker)) mapRef.removeLayer(marker);
@@ -390,7 +422,7 @@
   }
 
   async function syncNow(items, map) {
-    if (map) mapRef = map;
+    if (map) { mapRef = map; ensureViewportListener(); }
     if (!mapRef || !Array.isArray(items) || !items.length) return;
     await ensureEdgesLoaded();
     const sorted = items.slice().sort((a, b) =>
@@ -513,7 +545,7 @@
   }
 
   async function syncDeltaNow(items, map) {
-    if (map) mapRef = map;
+    if (map) { mapRef = map; ensureViewportListener(); }
     if (!mapRef || !Array.isArray(items) || !items.length) return;
     if (!currentNodes.size) {
       await syncNow(items, map);

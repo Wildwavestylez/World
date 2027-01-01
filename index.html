@@ -257,6 +257,22 @@
 
         let center = [49.109068742, 13.867299556];
 
+        // Throttled territory save: expansion runs every 2 s and the
+        // polygon grows to thousands of points; writing it synchronously
+        // each turn stalls the main thread. Flush on hide/unload.
+        let polygonSaveTimer = null;
+        function flushPolygonSave() {
+            if (polygonSaveTimer) { clearTimeout(polygonSaveTimer); polygonSaveTimer = null; }
+            try { localStorage.setItem("polygonPoints", JSON.stringify(polygonPoints)); } catch (_) {}
+        }
+        function savePolygonThrottled() {
+            if (polygonSaveTimer) return;
+            polygonSaveTimer = setTimeout(flushPolygonSave, 8000);
+        }
+        window.addEventListener("beforeunload", flushPolygonSave);
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "hidden") flushPolygonSave();
+        });
         let savedPolygon = localStorage.getItem("polygonPoints");
 let awaitingStartingLocation = !savedPolygon;
 let baseState = null;
@@ -1803,7 +1819,7 @@ function expandPolygon() {
             updateExpansionWaveHighlight();
             const area=calculatePolygonArea(polygonPoints);
             document.getElementById("area").textContent=area.toFixed(2);
-            localStorage.setItem("polygonPoints",JSON.stringify(polygonPoints));
+            savePolygonThrottled();
             // Navážeme hned za začátek ustřiženého oblouku, na jeho zachované rameno.
             const startPoint=original[notch.start];
             const newStart=trimmed.findIndex(p=>p.x===startPoint.x && p.y===startPoint.y);
@@ -1868,7 +1884,7 @@ function expandPolygon() {
         const area=calculatePolygonArea(polygonPoints);
         document.getElementById("area").textContent=area.toFixed(2);
         // Populační dotaz je oddělený od animační smyčky; neblokuje růst polygonu.
-        localStorage.setItem("polygonPoints",JSON.stringify(polygonPoints));
+        savePolygonThrottled();
     }
     currentIndex=(index+1)%polygonPoints.length;
 
@@ -2277,8 +2293,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20270101-4"></script>
-<script src="./electrical-network.js?v=20270101-4"></script>
+<script src="./settlements.js?v=20270101-5"></script>
+<script src="./electrical-network.js?v=20270101-5"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -2286,11 +2302,11 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20270101-4"></script>
-<script src="./scrap-system.js?v=20270101-4"></script>
-<script src="./electrician-felicia.js?v=20270101-4"></script>
-<script src="./electrician-powerline-truck.js?v=20270101-4"></script>
-<script src="./electrician-fabia.js?v=20270101-4"></script>
-<script src="./electrician-caddy.js?v=20270101-4"></script>
+<script src="./road-loader.js?v=20270101-5"></script>
+<script src="./scrap-system.js?v=20270101-5"></script>
+<script src="./electrician-felicia.js?v=20270101-5"></script>
+<script src="./electrician-powerline-truck.js?v=20270101-5"></script>
+<script src="./electrician-fabia.js?v=20270101-5"></script>
+<script src="./electrician-caddy.js?v=20270101-5"></script>
 </body>
 </html>
