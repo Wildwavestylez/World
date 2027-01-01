@@ -279,6 +279,38 @@
         });
     }
 
+    // A fully repaired transformer (100 %) with a green (full) supply no
+    // longer needs a marker: the settlement icon remains, the transformer
+    // data and power supply stay untouched. If the transformer degrades
+    // below 100 % or the supply stops being green, the marker returns.
+    function isTransformerComplete(item, supplyById) {
+        const network = window.WorldElectricalNetwork;
+        const record = network && typeof network.getTransformerState === "function"
+            ? network.getTransformerState(item.id) : null;
+        if (!record || Number(record.conditionPercent) < 100) return false;
+        let settlement = supplyById ? supplyById.get(item.id) : null;
+        if (!settlement && !supplyById && network && typeof network.getState === "function") {
+            settlement = network.getState()?.settlements?.find(entry => entry.id === item.id) || null;
+        }
+        return !!settlement && settlement.status === "green" && Number(settlement.supply) >= 99;
+    }
+
+    function refreshTransformerVisibility() {
+        if (!currentMap || !transformerMarkers.size) return;
+        const network = window.WorldElectricalNetwork;
+        if (!network || typeof network.getState !== "function") return;
+        const state = network.getState();
+        if (!state || !Array.isArray(state.settlements) || !state.settlements.length) return;
+        const supplyById = new Map(state.settlements.map(entry => [entry.id, entry]));
+        for (const [id, marker] of transformerMarkers) {
+            const item = knownSettlements.get(id);
+            if (!item) continue;
+            const hide = isTransformerComplete(item, supplyById);
+            if (hide && currentMap.hasLayer(marker)) currentMap.removeLayer(marker);
+            else if (!hide && !currentMap.hasLayer(marker) && isInsideTerritory(item)) marker.addTo(currentMap);
+        }
+    }
+
     function showTransformer(item) {
         const saved = transformerStates.get(item.id);
         if (transformerMarkers.has(item.id)) return saved?.coordinates || transformerPosition(item);
@@ -292,7 +324,7 @@
             '<div style="margin-top:6px;font-size:12px"><b>Evidence opravy:</b> ' + transformerRepairEvidenceLabel(item, saved) + '</div>' +
             '<div style="margin-top:7px;color:#8a6a22;font-size:10px">Herně generovaný objekt · nikoli ověřená poloha skutečného transformátoru</div></div>';
         const marker = L.marker(position, { icon: transformerIcon(), keyboard: true, title: "Herní trafostanice – " + item.name, zIndexOffset: 500 }).bindPopup(popup, { maxWidth: 260 });
-        marker.addTo(currentMap);
+        if (!isTransformerComplete(item)) marker.addTo(currentMap);
         transformerMarkers.set(item.id, marker);
         if (!saved) {
             const state = { id: item.id, settlementId: item.id, coordinates: position, status: "damaged", generated: true, createdAt: Date.now(), _version: ++transformerVersion };
@@ -529,6 +561,10 @@
                 transformerVersion = Math.max(transformerVersion, Number(item._version) || 0);
             });
             refreshVisibleMarkers({ full: true });
+            // Supply/transformer state changes asynchronously (line and
+            // transformer repairs); re-check marker visibility regularly so
+            // completed transformers disappear and faulty ones reappear.
+            setInterval(refreshTransformerVisibility, 3000);
             setStatus("Obce: databáze připravena · " + knownSettlements.size.toLocaleString("cs-CZ") + " sídel v místní cache.");
         } catch (error) {
             console.warn("WORLD SETTLEMENTS: inicializace selhala:", error);
