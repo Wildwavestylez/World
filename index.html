@@ -1970,6 +1970,17 @@ function populationEdgeTouchesTile(edge, bounds) {
         edge.west <= bounds.east && edge.east >= bounds.west;
 }
 
+async function fetchWithTimeout(url, options, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } catch (error) {
+        if (error.name === "AbortError") throw new Error("stažení trvalo příliš dlouho (timeout)");
+        throw error;
+    } finally { clearTimeout(timer); }
+}
+
 async function loadPopulationTile(code, tile) {
     const tileUrl = "https://raw.githubusercontent.com/Wildwavestylez/World/population-data/" + code + "/" + tile.file;
     let entry = populationTileCache.get(tileUrl);
@@ -1979,7 +1990,7 @@ async function loadPopulationTile(code, tile) {
     }
     entry = { lastUsed: Date.now(), bytes: 0, promise: null };
     entry.promise = (async () => {
-        const response = await fetch(tileUrl, { cache: "force-cache" });
+        const response = await fetchWithTimeout(tileUrl, { cache: "force-cache" }, 30000);
         if (!response.ok) throw new Error(tile.file + ": HTTP " + response.status);
         const gzBytes = await response.arrayBuffer();
         const rawStream = new Blob([gzBytes]).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -2100,7 +2111,7 @@ async function refreshPopulationEstimate(force = false) {
              throw new Error("Prohlížeč nepodporuje rozbalení gzip dat.");
          }
          if (!populationManifestPromise) {
-             populationManifestPromise = fetch(POPULATION_MANIFEST_URL + "?v=pop-debug-3", { cache: "no-store" })
+             populationManifestPromise = fetchWithTimeout(POPULATION_MANIFEST_URL + "?v=pop-debug-3", { cache: "no-store" }, 20000)
                  .then(response => {
                      if (!response.ok) throw new Error("Manifest HTTP " + response.status);
                      return response.json();
@@ -2122,12 +2133,21 @@ async function refreshPopulationEstimate(force = false) {
          let recalculatedTiles = 0;
          let candidateTiles = 0;
 
+         const candidates = [];
          for (const [code, country] of Object.entries(manifest.countries || {})) {
              for (const tile of country.tiles || []) {
                  const tileBounds = populationTileBounds(tile);
                  if (tileBounds.west > bounds.east || tileBounds.east < bounds.west ||
                      tileBounds.south > bounds.north || tileBounds.north < bounds.south) continue;
-                 candidateTiles++;
+                 candidates.push({ code, tile, tileBounds });
+             }
+         }
+         candidateTiles = candidates.length;
+         let doneTiles = 0;
+         const queue = candidates.slice();
+         async function populationWorker() {
+             while (queue.length) {
+                 const { code, tile, tileBounds } = queue.shift();
                  const key = code + ":" + tile.file;
                  const boundaryChanged =
                      currentEdges.some(edge => populationEdgeTouchesTile(edge, tileBounds)) ||
@@ -2138,12 +2158,14 @@ async function refreshPopulationEstimate(force = false) {
                      result = await populationTileSubtotal(decoded, tile, polygon, currentEdges);
                      nextResults.set(key, result);
                      recalculatedTiles++;
-                     await new Promise(resolve => setTimeout(resolve, 0));
                  }
                  totalPopulation += result.population;
                  scannedCells += result.cells;
+                 doneTiles++;
+                 statusOutput.textContent = "Populace: přepočítávám dlaždice " + doneTiles + "/" + candidateTiles + "…";
              }
          }
+         await Promise.all(Array.from({ length: Math.min(6, candidates.length) }, populationWorker));
 
          if (!candidateTiles) {
              throw new Error("Manifest načten, ale pro aktuální oblast nebyla nalezena žádná populační dlaždice.");
@@ -2213,8 +2235,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20261227-1"></script>
-<script src="./electrical-network.js?v=20261227-1"></script>
+<script src="./settlements.js?v=20270101-1"></script>
+<script src="./electrical-network.js?v=20270101-1"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -2222,8 +2244,8 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20261227-1"></script>
-<script src="./scrap-system.js?v=20261227-1"></script>
+<script src="./road-loader.js?v=20270101-1"></script>
+<script src="./scrap-system.js?v=20270101-1"></script>
 <script src="./electrician-felicia.js?v=20261224-7"></script>
 <script src="./electrician-powerline-truck.js?v=20261224-7"></script>
 <script src="./electrician-fabia.js?v=20261224-7"></script>
