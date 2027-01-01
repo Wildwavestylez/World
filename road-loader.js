@@ -546,6 +546,8 @@
             }
         }
         roadGraph = graph;
+        graphNodeGrid.clear();
+        for (const node of graph.values()) indexGraphNode(node.key, node.point);
     }
 
     function indexGraphNode(key, point) {
@@ -555,16 +557,21 @@
     }
     function nearestGraphNode(point) {
         // Grid search in expanding rings instead of scanning every graph
-        // node for every vehicle cycle.
+        // node for every vehicle cycle. Input point is [lat, lon]; graph
+        // nodes are [lon, lat] and indexGraphNode keys cells "lat:lon",
+        // so the lookup key must be latCell:lonCell in that order.
+        // (The first version looked up lonCell:latCell, never found a
+        // node, and every road vehicle stood still.)
         if (!roadGraph.size) return null;
         const target = [point[1], point[0]];
-        const cx = Math.floor(target[1] / TILE_DEGREES), cy = Math.floor(target[0] / TILE_DEGREES);
+        const latCell = Math.floor(point[0] / TILE_DEGREES);
+        const lonCell = Math.floor(point[1] / TILE_DEGREES);
         const cellM = TILE_DEGREES * 110540;
         let best = null, bestDistance = Infinity;
         for (let ring = 0; ring < 200; ring++) {
             for (let dy = -ring; dy <= ring; dy++) for (let dx = -ring; dx <= ring; dx++) {
                 if (ring && Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-                const cell = graphNodeGrid.get((cy + dy) + ":" + (cx + dx));
+                const cell = graphNodeGrid.get((latCell + dy) + ":" + (lonCell + dx));
                 if (!cell) continue;
                 for (const key of cell) {
                     const node = roadGraph.get(key);
@@ -574,6 +581,15 @@
                 }
             }
             if (best && ring * cellM > bestDistance + cellM) break;
+        }
+        if (!best) {
+            // Safety net: if the grid ever misses (e.g. graph rebuilt
+            // without indexing), fall back to the old full scan rather
+            // than leaving every vehicle parked forever.
+            for (const node of roadGraph.values()) {
+                const distance = haversine(target, node.point);
+                if (distance < bestDistance) { bestDistance = distance; best = node; }
+            }
         }
         return best ? { node: best, distance: bestDistance } : null;
     }
