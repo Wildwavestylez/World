@@ -248,7 +248,7 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
     <script>
-        let map = L.map('map', { zoomControl: false }).setView([49.109068742, 13.867299556], 15); // nový ostrý start
+        let map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([49.109068742, 13.867299556], 15); // nový ostrý start
         // Zoom vpravo dole: vlevo nahoře ho překrývalo tlačítko Menu.
         L.control.zoom({ position: 'bottomright' }).addTo(map);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -935,10 +935,36 @@ function distance(coord1, coord2) {
         let turn = 0; // Přidáme proměnnou pro sledování počtu tahů
 
 
-function isPointInPolygon(point, polygon) {
-    let x = point[1], y = point[0];
-    let inside = false;
+const _pipIndexCache = new WeakMap();
+function _pipIndex(polygon) {
+    let idx = _pipIndexCache.get(polygon);
+    if (idx && idx.length === polygon.length) return idx;
+    let minLat = Infinity, maxLat = -Infinity;
+    for (const p of polygon) { if (p[0] < minLat) minLat = p[0]; if (p[0] > maxLat) maxLat = p[0]; }
+    const bands = 256, span = Math.max(1e-9, maxLat - minLat);
+    const buckets = Array.from({ length: bands }, () => []);
     for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const yi = polygon[i][0], yj = polygon[j][0];
+        const lo = Math.max(0, Math.min(bands - 1, Math.floor((Math.min(yi, yj) - minLat) / span * bands)));
+        const hi = Math.max(0, Math.min(bands - 1, Math.floor((Math.max(yi, yj) - minLat) / span * bands)));
+        for (let b = lo; b <= hi; b++) buckets[b].push(i);
+    }
+    idx = { length: polygon.length, minLat, span, bands, buckets };
+    _pipIndexCache.set(polygon, idx);
+    return idx;
+}
+function isPointInPolygon(point, polygon) {
+    // Ray casting over only the edges whose latitude band contains the
+    // point. The naive version tested every boundary vertex for every
+    // road segment / settlement / scrap pile at startup, which froze
+    // the phone on a large saved territory.
+    let x = point[1], y = point[0];
+    const idx = _pipIndex(polygon);
+    const band = Math.max(0, Math.min(idx.bands - 1,
+        Math.floor((y - idx.minLat) / idx.span * idx.bands)));
+    let inside = false;
+    for (const i of idx.buckets[band]) {
+        const j = (i - 1 + polygon.length) % polygon.length;
         let xi = polygon[i][1], yi = polygon[i][0];
         let xj = polygon[j][1], yj = polygon[j][0];
         let intersect = ((yi > y) != (yj > y)) &&
@@ -1578,8 +1604,25 @@ function findNotchRescueTarget(points, index, maxGap=300, minDepth=500) {
     const forwardLength=(i,j)=>prefix[j]-prefix[i];
     const wrapLength=(i,j)=>prefix[n]-prefix[i]+prefix[j];
     let best=null;
+    // Only vertex pairs within maxGap can form a notch mouth; index
+    // vertices into a maxGap grid instead of comparing all O(n^2) pairs
+    // on every expansion turn.
+    const cell=maxGap, grid=new Map();
     for(let i=0;i<n;i++){
-        for(let j=i+3;j<n;j++){
+        const key=Math.floor(points[i].x/cell)+":"+Math.floor(points[i].y/cell);
+        if(!grid.has(key)) grid.set(key,[]);
+        grid.get(key).push(i);
+    }
+    const pairs=[];
+    for(let i=0;i<n;i++){
+        const cx=Math.floor(points[i].x/cell), cy=Math.floor(points[i].y/cell);
+        for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++){
+            const bucket=grid.get((cx+dx)+":"+(cy+dy));
+            if(!bucket) continue;
+            for(const j of bucket) if(j>=i+3) pairs.push([i,j]);
+        }
+    }
+    for(const [i,j] of pairs){
             if(i===0&&j===n-1) continue;
             const gap=Math.hypot(points[j].x-points[i].x,points[j].y-points[i].y);
             if(gap<1||gap>maxGap) continue;
@@ -1597,7 +1640,6 @@ function findNotchRescueTarget(points, index, maxGap=300, minDepth=500) {
             if(!contains||arc<minDepth||arc<gap*2.4) continue;
             const score=arc/Math.max(gap,1);
             if(!best||score>best.score) best={i,j,score,start,end};
-        }
     }
     if(!best) return null;
     // Vrátíme konce krátkého ústí a směr oblouku, který tvoří úzký zářez.
@@ -2235,8 +2277,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20270101-1"></script>
-<script src="./electrical-network.js?v=20270101-1"></script>
+<script src="./settlements.js?v=20270101-2"></script>
+<script src="./electrical-network.js?v=20270101-2"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -2244,11 +2286,11 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20270101-1"></script>
-<script src="./scrap-system.js?v=20270101-1"></script>
-<script src="./electrician-felicia.js?v=20261224-7"></script>
-<script src="./electrician-powerline-truck.js?v=20261224-7"></script>
-<script src="./electrician-fabia.js?v=20261224-7"></script>
-<script src="./electrician-caddy.js?v=20261224-7"></script>
+<script src="./road-loader.js?v=20270101-2"></script>
+<script src="./scrap-system.js?v=20270101-2"></script>
+<script src="./electrician-felicia.js?v=20270101-2"></script>
+<script src="./electrician-powerline-truck.js?v=20270101-2"></script>
+<script src="./electrician-fabia.js?v=20270101-2"></script>
+<script src="./electrician-caddy.js?v=20270101-2"></script>
 </body>
 </html>

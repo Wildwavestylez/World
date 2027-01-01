@@ -438,28 +438,27 @@
     for (const edge of edges.values()) {
       if (visibleIds.has(edge.fromId) && visibleIds.has(edge.toId)) join(edge.fromId, edge.toId);
     }
+    const sourceRoot = findRoot(sourceId);
+    const sourceComponent = visibleNodes.filter(item => findRoot(item.id) === sourceRoot);
     for (const item of visibleNodes) {
-      if (findRoot(item.id) === findRoot(sourceId)) continue;
-      const candidates = visibleNodes.filter(candidate =>
-        candidate.id !== item.id && findRoot(candidate.id) === findRoot(sourceId)
-      );
-      if (!candidates.length) continue;
-      candidates.sort((a, b) =>
-        km(
-          { lat: item.transformerCoordinates[0], lon: item.transformerCoordinates[1] },
-          { lat: a.transformerCoordinates[0], lon: a.transformerCoordinates[1] }
-        ) -
-        km(
-          { lat: item.transformerCoordinates[0], lon: item.transformerCoordinates[1] },
-          { lat: b.transformerCoordinates[0], lon: b.transformerCoordinates[1] }
-        )
-      );
-      const edge = makeEdge(candidates[0], item);
+      if (findRoot(item.id) === sourceRoot) continue;
+      // Linear nearest scan; the old filter+sort recomputed km() inside
+      // the comparator for every disconnected node (quadratic log).
+      let nearest = null, nearestKm = Infinity;
+      const from = { lat: item.transformerCoordinates[0], lon: item.transformerCoordinates[1] };
+      for (const candidate of sourceComponent) {
+        if (candidate.id === item.id) continue;
+        const d = km(from, { lat: candidate.transformerCoordinates[0], lon: candidate.transformerCoordinates[1] });
+        if (d < nearestKm) { nearestKm = d; nearest = candidate; }
+      }
+      if (!nearest) continue;
+      const edge = makeEdge(nearest, item);
       edges.set(edge.id, edge);
       indexEdge(edge);
       try {
         await put(edge);
-        join(candidates[0].id, item.id);
+        join(nearest.id, item.id);
+        sourceComponent.push(item);
       } catch (error) {
         edges.delete(edge.id);
         rebuildEdgeIndex();
@@ -504,7 +503,10 @@
       missingTransformerItems.map(item => getTransformerRecord(item)));
     missingTransformerItems.forEach((item, index) =>
       currentTransformerStates.set(item.id, loadedTransformerStates[index]));
-    for (const edge of allEdges) draw(edge, byId);
+    for (let i = 0; i < allEdges.length; i++) {
+      draw(allEdges[i], byId);
+      if (i % 80 === 79) await new Promise(resolve => setTimeout(resolve, 0));
+    }
     renderStatus(sorted, allEdges, supply);
     cachedSupply = supply;
     cachedState = null;

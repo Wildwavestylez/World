@@ -135,21 +135,35 @@
   }
   function candidatesFor(basePoint, electricalState, cargoParts, myId) {
     const candidates = [];
+    const eligible = [];
     for (const settlement of electricalState.settlements || []) {
       const transformer = settlement.transformer;
       if (!transformer || transformer.repairClass === "functional" || Number(transformer.conditionPercent) >= 75) continue;
       const coordinates = settlement.coordinates;
       if (!Array.isArray(coordinates) || coordinates.length < 2) continue;
-      const route = routeBetween(basePoint, coordinates);
-      if (!route || !Number.isFinite(route.distanceM)) continue;
       const repairClass = ["minor", "medium", "major"].includes(transformer.repairClass) ? transformer.repairClass
         : Number(transformer.repairSeconds) >= 180 ? "major" : Number(transformer.repairSeconds) >= 60 ? "medium" : "minor";
       const parts = Number.isFinite(Number(transformer.spareParts)) ? Math.max(0, Math.floor(Number(transformer.spareParts)))
         : repairClass === "major" ? 3 : repairClass === "medium" ? 1 : 0;
       if (cargoParts < parts) continue;
-      candidates.push({ settlement, transformer, route, repairClass, parts,
+      eligible.push({ settlement, transformer, repairClass, parts,
         seconds: repairClass === "major" ? 180 : repairClass === "medium" ? 60 : 10,
         cost: REPAIR_COSTS[repairClass], label: REPAIR_LABELS[repairClass] });
+    }
+    // Route only the nearest few by direct distance. Routing to every
+    // faulty transformer (snap scan + Dijkstra each) froze the phone at
+    // startup on a large territory.
+    const directM = c => {
+      const a = basePoint, b = c.settlement.coordinates;
+      const dLat = (b[0] - a[0]) * 110540;
+      const dLon = (b[1] - a[1]) * 111320 * Math.cos(a[0] * Math.PI / 180);
+      return Math.hypot(dLat, dLon);
+    };
+    eligible.sort((a, b) => directM(a) - directM(b));
+    for (const candidate of eligible.slice(0, 12)) {
+      const route = routeBetween(basePoint, candidate.settlement.coordinates);
+      if (!route || !Number.isFinite(route.distanceM)) continue;
+      candidates.push({ ...candidate, route });
     }
     candidates.sort((a, b) => (a.route.distanceM + territoryPenalty("transformer", myId, [a.settlement.coordinates[1], a.settlement.coordinates[0]])) - (b.route.distanceM + territoryPenalty("transformer", myId, [b.settlement.coordinates[1], b.settlement.coordinates[0]])));
     return candidates;
@@ -321,7 +335,7 @@
         renderVehicle([base.coordinates[1], base.coordinates[0]], true, id);
         show("zaparkované na základně", "Servisní auto je připravené. Kapacita 12 součástek pro trafostanice.", id);
       }
-      if (!st.timer) { st.timer = setInterval(() => serviceCycle(id), POLL_MS); serviceCycle(id); }
+      if (!st.timer) { st.timer = setInterval(() => serviceCycle(id), POLL_MS); setTimeout(() => serviceCycle(id), 11000 + Math.random() * 2000); }
     });
   }
   window.WorldElectricianFabia = {

@@ -72,6 +72,8 @@
     const inactiveSegmentsByCell = new Map();
     const inactiveSegmentCellById = new Map();
     let roadGraph = new Map();
+    const graphNodeGrid = new Map(); // cell -> node keys, for nearest-node lookup
+    const segmentsByNodeKey = new Map(); // node key -> segments touching it
     let vehicleMarker = null;
     let vehicleBusy = false;
     let vehicleTimer = null;
@@ -416,8 +418,8 @@
             const a = coords[i - 1], b = coords[i];
             const ka = graphNodeKey(a), kb = graphNodeKey(b);
             if (ka === kb) continue;
-            if (!roadGraph.has(ka)) roadGraph.set(ka, { key: ka, point: a, edges: [] });
-            if (!roadGraph.has(kb)) roadGraph.set(kb, { key: kb, point: b, edges: [] });
+            if (!roadGraph.has(ka)) { roadGraph.set(ka, { key: ka, point: a, edges: [] }); indexGraphNode(ka, a); }
+            if (!roadGraph.has(kb)) { roadGraph.set(kb, { key: kb, point: b, edges: [] }); indexGraphNode(kb, b); }
             const na = roadGraph.get(ka), nb = roadGraph.get(kb);
             // Each OSM segment is inserted only once, so duplicate graph edges are avoided.
             na.edges.push({ to: kb, length: haversine(a, b), segmentId: segment.id });
@@ -462,6 +464,11 @@
         unindexInactiveSegment(segment);
         segmentObjects.set(segment.id, segment);
         addSegmentToGraph(segment);
+        for (const point of segment.coordinates || []) {
+            const key = graphNodeKey(point);
+            if (!segmentsByNodeKey.has(key)) segmentsByNodeKey.set(key, []);
+            segmentsByNodeKey.get(key).push(segment);
+        }
         drawSegment(segment);
         activated.push({
             id: segment.id, highway: segment.highway,
@@ -541,11 +548,32 @@
         roadGraph = graph;
     }
 
+    function indexGraphNode(key, point) {
+        const cell = Math.floor(point[1] / TILE_DEGREES) + ":" + Math.floor(point[0] / TILE_DEGREES);
+        if (!graphNodeGrid.has(cell)) graphNodeGrid.set(cell, []);
+        graphNodeGrid.get(cell).push(key);
+    }
     function nearestGraphNode(point) {
+        // Grid search in expanding rings instead of scanning every graph
+        // node for every vehicle cycle.
+        if (!roadGraph.size) return null;
+        const target = [point[1], point[0]];
+        const cx = Math.floor(target[1] / TILE_DEGREES), cy = Math.floor(target[0] / TILE_DEGREES);
+        const cellM = TILE_DEGREES * 110540;
         let best = null, bestDistance = Infinity;
-        for (const node of roadGraph.values()) {
-            const distance = haversine([point[1], point[0]], node.point);
-            if (distance < bestDistance) { bestDistance = distance; best = node; }
+        for (let ring = 0; ring < 200; ring++) {
+            for (let dy = -ring; dy <= ring; dy++) for (let dx = -ring; dx <= ring; dx++) {
+                if (ring && Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+                const cell = graphNodeGrid.get((cy + dy) + ":" + (cx + dx));
+                if (!cell) continue;
+                for (const key of cell) {
+                    const node = roadGraph.get(key);
+                    if (!node) continue;
+                    const distance = haversine(target, node.point);
+                    if (distance < bestDistance) { bestDistance = distance; best = node; }
+                }
+            }
+            if (best && ring * cellM > bestDistance + cellM) break;
         }
         return best ? { node: best, distance: bestDistance } : null;
     }
@@ -736,26 +764,45 @@
         return Math.min(diff, 360 - diff);
     }
 
-    function findNearestRedJob(startNode, directionOrigin = null, preferredBearing = null, kind = null) {
-        const { distances, previous } = dijkstra(startNode.key);
 
+    // Dijkstra that stops as soon as the popped distance exceeds the best
+    // job score found: scores are distance + non-negative penalties, so no
+    // later node can win. The old version explored the whole graph and
+    // scanned every segment for every vehicle cycle.
+    function findNearestJob(startNode, condition, directionOrigin, preferredBearing, kind) {
+        const distances = new Map([[startNode.key, 0]]);
+        const previous = new Map();
+        const pending = [];
+        heapPush(pending, { key: startNode.key, distance: 0 });
         let best = null;
-        for (const segment of segmentObjects.values()) {
-            if ((segmentStates.get(segment.id) || "red") !== "red" || claimedSegments.has(segment.id)) continue;
-            for (const point of segment.coordinates) {
-                const key = graphNodeKey(point);
-                const distance = distances.get(key);
-                if (distance === undefined) continue;
-                let score = distance + territoryPenalty(kind, point);
+        const evaluated = new Set();
+        while (pending.length) {
+            const current = heapPop(pending);
+            if (current.distance !== distances.get(current.key)) continue;
+            if (best && current.distance > best.score) break;
+            const node = roadGraph.get(current.key);
+            if (!node) continue;
+            for (const segment of segmentsByNodeKey.get(current.key) || []) {
+                if (evaluated.has(segment.id)) continue;
+                if ((segmentStates.get(segment.id) || "red") !== condition ||
+                    claimedSegments.has(segment.id)) continue;
+                evaluated.add(segment.id);
+                let score = current.distance + territoryPenalty(kind, node.point);
                 if (directionOrigin && preferredBearing !== null) {
-                    const bearing = bearingDegrees(directionOrigin, roadGraph.get(key).point);
-                    const angle = angularDifference(bearing, preferredBearing);
-                    // Soft directional preference: separate fleets when possible,
-                    // but keep reachable roads eligible if the preferred sector is empty.
-                    score += 3000 * (angle / 180);
+                    const bearing = bearingDegrees(directionOrigin, node.point);
+                    score += 3000 * (angularDifference(bearing, preferredBearing) / 180);
                 }
-                if (best && score >= best.score) continue;
-                best = { segment, targetKey: key, distance, score };
+                if (!best || score < best.score) {
+                    best = { segment, targetKey: current.key, distance: current.distance, score };
+                }
+            }
+            for (const edge of node.edges) {
+                const candidate = current.distance + edge.length;
+                if (candidate < (distances.get(edge.to) ?? Infinity)) {
+                    distances.set(edge.to, candidate);
+                    previous.set(edge.to, current.key);
+                    heapPush(pending, { key: edge.to, distance: candidate });
+                }
             }
         }
         if (!best) return null;
@@ -774,49 +821,11 @@
             path: { keys, distance: best.distance, coordinates: keys.map(key => roadGraph.get(key).point) }
         };
     }
-
-
+    function findNearestRedJob(startNode, directionOrigin = null, preferredBearing = null, kind = null) {
+        return findNearestJob(startNode, "red", directionOrigin, preferredBearing, kind);
+    }
     function findNearestOrangeJob(startNode, directionOrigin = null, preferredBearing = null, kind = null) {
-        // Use the shared heap-based Dijkstra implementation; the old Set-based
-        // version scanned every pending node on each iteration and became very
-        // expensive on large road graphs.
-        const { distances, previous } = dijkstra(startNode.key);
-
-        let best = null;
-        for (const segment of segmentObjects.values()) {
-            if ((segmentStates.get(segment.id) || "red") !== "orange" || claimedSegments.has(segment.id)) continue;
-            for (const point of segment.coordinates) {
-                const key = graphNodeKey(point);
-                const distance = distances.get(key);
-                if (distance === undefined) continue;
-                let score = distance + territoryPenalty(kind, point);
-                if (directionOrigin && preferredBearing !== null) {
-                    const node = roadGraph.get(key);
-                    if (!node) continue;
-                    const bearing = bearingDegrees(directionOrigin, node.point);
-                    const angle = angularDifference(bearing, preferredBearing);
-                    // Soft directional preference: keep all reachable roads eligible.
-                    score += 3000 * (angle / 180);
-                }
-                if (best && score >= best.score) continue;
-                best = { segment, targetKey: key, distance, score };
-            }
-        }
-        if (!best) return null;
-        const keys = [];
-        let cursor = best.targetKey;
-        while (cursor) {
-            keys.push(cursor);
-            if (cursor === startNode.key) break;
-            cursor = previous.get(cursor);
-        }
-        if (keys[keys.length - 1] !== startNode.key) return null;
-        keys.reverse();
-        return {
-            segment: best.segment,
-            target: roadGraph.get(best.targetKey),
-            path: { keys, distance: best.distance, coordinates: keys.map(key => roadGraph.get(key).point) }
-        };
+        return findNearestJob(startNode, "orange", directionOrigin, preferredBearing, kind);
     }
 
     function repairCost(segment) {
@@ -1534,16 +1543,31 @@
             tiles.forEach(tile => cachedTiles.add(tile.id));
             ways.forEach(way => allWays.set(String(way.id), way));
             totalWays = allWays.size;
-            redrawRoads();
+            // Chunked startup restore: activating/drawing every saved
+            // segment in one synchronous pass froze the phone for a long
+            // time on a large territory. Yield regularly and report
+            // progress; vehicles start only after roads are ready.
+            {
+                const ways = Array.from(allWays.values());
+                for (let i = 0; i < ways.length; i += 200) {
+                    redrawRoads(ways.slice(i, i + 200));
+                    updateStatus("Silnice: obnovuji z telefonu " +
+                        Math.min(i + 200, ways.length).toLocaleString("cs-CZ") + " / " +
+                        ways.length.toLocaleString("cs-CZ") + " silnic…", false);
+                    await sleep(0);
+                }
+            }
             updateStatus("Silnice: obnoveno z telefonu " + totalWays.toLocaleString("cs-CZ") +
                 " unikátních silnic / " + cachedTiles.size + " uložených oblastí. " +
                 "Nová data se doplňují podle růstu území.", false);
-            startMaintenanceAutomation();
-            startLiazAutomation();
+            // Stagger fleet startup so every vehicle does not run its
+            // first job search in the same frame as the restore.
+            setTimeout(startMaintenanceAutomation, 1000);
+            setTimeout(startLiazAutomation, 2500);
             setInterval(startLiazAutomation, VEHICLE_POLL_MS);
-            startFinisherAutomation();
+            setTimeout(startFinisherAutomation, 4000);
             setInterval(startFinisherAutomation, VEHICLE_POLL_MS);
-            startModernFinisherAutomation();
+            setTimeout(startModernFinisherAutomation, 5500);
             setInterval(startModernFinisherAutomation, VEHICLE_POLL_MS);
             scanPolygon();
             setInterval(scanPolygon, SCAN_INTERVAL_MS);

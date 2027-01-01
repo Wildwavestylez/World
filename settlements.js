@@ -304,6 +304,9 @@
     function isInsideTerritory(item) {
         const polygon = currentTerritory;
         if (!Array.isArray(polygon) || polygon.length < 3) return false;
+        if (typeof isPointInPolygon === "function") {
+            return isPointInPolygon([item.lat, item.lon], polygon);
+        }
         const x = item.lon, y = item.lat;
         let inside = false;
         for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -315,7 +318,6 @@
         }
         return inside;
     }
-
     function settlementCellKey(item) {
         return Math.floor(item.lat / TILE_SIZE) + ":" + Math.floor(item.lon / TILE_SIZE);
     }
@@ -376,14 +378,26 @@
         }
         return result;
     }
-    function refreshVisibleMarkers(options = {}) {
+    let fullRefreshRunning = false;
+    async function refreshVisibleMarkers(options = {}) {
         const full = options.full === true;
+        if (full && fullRefreshRunning) return [];
+        if (full) fullRefreshRunning = true;
+        try {
         const candidates = full
             ? Array.from(knownSettlements.values())
             : (options.candidates || inactiveSettlementsInBounds(options.dirtyBounds));
         const added = [];
         const fullElectricalItems = [];
+        let processed = 0;
         for (const item of candidates) {
+            // Yield during the startup full pass so creating hundreds of
+            // settlement/transformer markers does not freeze the phone.
+            if (full && ++processed % 60 === 0) {
+                setStatus("Obce: obnovuji sídla " + processed.toLocaleString("cs-CZ") +
+                    " / " + candidates.length.toLocaleString("cs-CZ") + "…");
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
             if (!isInhabitedSettlement(item)) continue;
             if (full && markers.has(item.id)) {
                 if (isInsideTerritory(item)) fullElectricalItems.push(electricalItem(item));
@@ -414,6 +428,9 @@
                 " objevených sídel v území · data uložena v tomto zařízení.");
         }
         return added;
+        } finally {
+            if (full) fullRefreshRunning = false;
+        }
     }
 
     function tileId(lat, lon) {

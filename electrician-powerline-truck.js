@@ -143,14 +143,25 @@
   }
   function candidatesFor(basePoint, jobs, cargoParts, myId) {
     const candidates = [];
+    const eligible = [];
     for (const edge of jobs || []) {
       const parts = Math.max(0, Math.floor(Number(edge.lineSpareParts) || 0));
       const seconds = Math.max(0, Number(edge.lineRepairSeconds) || 0);
       const point = faultPoint(edge);
       if (!edge.lineFaultType || !point || !seconds || parts > cargoParts) continue;
-      const route = routeBetween(basePoint, point);
+      eligible.push({ edge, point, parts, seconds });
+    }
+    // Route only the nearest few faults by direct distance (see Felicia).
+    const directM = c => {
+      const dLat = (c.point[0] - basePoint[0]) * 110540;
+      const dLon = (c.point[1] - basePoint[1]) * 111320 * Math.cos(basePoint[0] * Math.PI / 180);
+      return Math.hypot(dLat, dLon);
+    };
+    eligible.sort((a, b) => directM(a) - directM(b));
+    for (const candidate of eligible.slice(0, 12)) {
+      const route = routeBetween(basePoint, candidate.point);
       if (!route || !Number.isFinite(route.distanceM)) continue;
-      candidates.push({ edge, point, route, parts, seconds });
+      candidates.push({ ...candidate, route });
     }
     candidates.sort((a, b) => (a.route.distanceM + territoryPenalty("powerline", myId, [a.point[1], a.point[0]])) - (b.route.distanceM + territoryPenalty("powerline", myId, [b.point[1], b.point[0]])));
     return candidates;
@@ -316,7 +327,7 @@
         renderVehicle([base.coordinates[1], base.coordinates[0]], true, id);
         show("zaparkované na základně", "Servisní auto je připravené. Kapacita 10 součástek pro elektrické vedení.", id);
       }
-      if (!st.timer) { st.timer = setInterval(() => serviceCycle(id), POLL_MS); serviceCycle(id); }
+      if (!st.timer) { st.timer = setInterval(() => serviceCycle(id), POLL_MS); setTimeout(() => serviceCycle(id), 9000 + Math.random() * 2000); }
     });
   }
   window.WorldElectricianPowerLineTruck = {
