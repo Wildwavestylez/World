@@ -278,8 +278,8 @@ let awaitingStartingLocation = !savedPolygon;
 let baseState = null;
 try { baseState = JSON.parse(localStorage.getItem("worldBaseState") || "null"); } catch (_) {}
 if (baseState && typeof baseState === "object") {
-    baseState.garageLevel = Math.max(1, Math.min(4, Number(baseState.garageLevel) || 1));
-    baseState.garageCapacity = [0, 1, 2, 4, 8][baseState.garageLevel];
+    baseState.garageLevel = Math.max(1, Math.min(5, Number(baseState.garageLevel) || 1));
+    baseState.garageCapacity = [0, 1, 2, 4, 8, 50][baseState.garageLevel];
     baseState.liazOwned = !!baseState.liazOwned || (Array.isArray(baseState.liazVehicles) && baseState.liazVehicles.length > 0);
     baseState.liazDeployed = !!baseState.liazDeployed && baseState.liazOwned;
     if (!Array.isArray(baseState.liazVehicles)) baseState.liazVehicles = baseState.liazOwned ? [{ id: "vehicle-liaz-1", deployed: baseState.liazDeployed }] : [];
@@ -1277,18 +1277,18 @@ function renderGaragePanel() {
     const buyFinisherButton = document.getElementById("buyFinisherButton");
     const buyModernFinisherButton = document.getElementById("buyModernFinisherButton");
     const deployButton = document.getElementById("deployLiazButton");
-    const level = Math.max(1, Number(baseState.garageLevel) || 1);
-    const capacity = [0,1,2,4,8][level] || 8;
+    const level = Math.max(1, Math.min(5, Number(baseState.garageLevel) || 1));
+    const capacity = [0,1,2,4,8,50][level] || 50;
     const vehicles = worldFleetState.vehicles.filter(v => v.garageId === baseState.garageId);
     const occupied = vehicles.length;
-    const nextCost = level === 1 ? 4000 : level === 2 ? 25000 : level === 3 ? 100000 : 0;
-    const nextCapacity = [0,1,2,4,8][Math.min(4, level + 1)];
-    if (levelNode) levelNode.textContent = "Úroveň " + ["","I – startovní přístřešek","II – rozšířený hangárek","III – střední depo","IV – velké depo"][level] + " · " + capacity + " stání";
+    const nextCost = level === 1 ? 4000 : level === 2 ? 25000 : level === 3 ? 100000 : level === 4 ? 1000000 : 0;
+    const nextCapacity = [0,1,2,4,8,50][Math.min(5, level + 1)];
+    if (levelNode) levelNode.textContent = "Úroveň " + ["","I – startovní přístřešek","II – rozšířený hangárek","III – střední depo","IV – velké depo","V – centrální areál"][level] + " · " + capacity + " stání";
     if (slotsNode) slotsNode.textContent = "Obsazeno: " + occupied + " / " + capacity + " stání\n" + vehicles.map(v => (v.type === "multicar" ? "🚚 " : "🚛 ") + v.name + " – " + (v.status === "deployed" ? "v terénu" : "v garáži")).join("\n");
-    if (statusNode) statusNode.textContent = level < 4 ? "Další rozšíření: " + nextCapacity + " stání · " + nextCost.toLocaleString("cs-CZ") + " Kč." : "Nejvyšší úroveň této garáže.";
+    if (statusNode) statusNode.textContent = level < 5 ? "Další rozšíření: " + nextCapacity + " stání · " + nextCost.toLocaleString("cs-CZ") + " Kč." : "Nejvyšší úroveň této garáže.";
     if (upgradeButton) {
-        upgradeButton.style.display = level < 4 ? "inline-block" : "none";
-        upgradeButton.textContent = level === 1 ? "Rozšířit garáž – 4 000 Kč" : "Vylepšit depo – " + nextCost.toLocaleString("cs-CZ") + " Kč";
+        upgradeButton.style.display = level < 5 ? "inline-block" : "none";
+        upgradeButton.textContent = level === 1 ? "Rozšířit garáž – 4 000 Kč" : level === 4 ? "Rozšířit na úroveň V (50 stání) – 1 000 000 Kč" : "Vylepšit depo – " + nextCost.toLocaleString("cs-CZ") + " Kč";
     }
     if (buyButton) {
         buyButton.style.display = "inline-block";
@@ -1456,15 +1456,15 @@ function toggleModernFinisherDeployment(id) {
 function buyGarageUpgrade() {
     if (!baseState) return;
     const level = Number(baseState.garageLevel) || 1;
-    if (level >= 4) return;
-    const costs = { 1: 4000, 2: 25000, 3: 100000 };
+    if (level >= 5) return;
+    const costs = { 1: 4000, 2: 25000, 3: 100000, 4: 1000000 };
     const cost = costs[level];
     if (typeof window.spendWorldWallet !== "function" || !window.spendWorldWallet(cost)) {
         alert("V pokladně nemáš dostatek peněz. Rozšíření stojí " + cost.toLocaleString("cs-CZ") + " Kč.");
         return;
     }
     baseState.garageLevel = level + 1;
-    baseState.garageCapacity = [0,1,2,4,8][baseState.garageLevel];
+    baseState.garageCapacity = [0,1,2,4,8,50][baseState.garageLevel];
     localStorage.setItem("worldBaseState", JSON.stringify(baseState));
     syncWorldFleetState();
     renderBaseMarker();
@@ -2293,8 +2293,8 @@ function clearLocalStorage() {
 
 
     </script>
-<script src="./settlements.js?v=20270102-2"></script>
-<script src="./electrical-network.js?v=20270102-2"></script>
+<script src="./settlements.js?v=20270102-3"></script>
+<script src="./electrical-network.js?v=20270102-3"></script>
 <script>
     window.addEventListener("load", () => {
         setTimeout(() => {
@@ -2302,11 +2302,11 @@ function clearLocalStorage() {
         }, 1200);
     }, { once: true });
 </script>
-<script src="./road-loader.js?v=20270102-2"></script>
-<script src="./scrap-system.js?v=20270102-2"></script>
-<script src="./electrician-felicia.js?v=20270102-2"></script>
-<script src="./electrician-powerline-truck.js?v=20270102-2"></script>
-<script src="./electrician-fabia.js?v=20270102-2"></script>
-<script src="./electrician-caddy.js?v=20270102-2"></script>
+<script src="./road-loader.js?v=20270102-3"></script>
+<script src="./scrap-system.js?v=20270102-3"></script>
+<script src="./electrician-felicia.js?v=20270102-3"></script>
+<script src="./electrician-powerline-truck.js?v=20270102-3"></script>
+<script src="./electrician-fabia.js?v=20270102-3"></script>
+<script src="./electrician-caddy.js?v=20270102-3"></script>
 </body>
 </html>
