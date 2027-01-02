@@ -104,8 +104,13 @@
     }
     return 0;
   }
-  function claimJob(kind, myId, pointLonLat) {
-    (jobClaims()[kind] = jobClaims()[kind] || {})[myId] = { point: pointLonLat, at: Date.now() };
+  function claimJob(kind, myId, pointLonLat, targetId) {
+    (jobClaims()[kind] = jobClaims()[kind] || {})[myId] = { point: pointLonLat, targetId, at: Date.now() };
+  }
+  function claimedByOther(kind, myId, targetId) {
+    if (targetId == null) return false;
+    return Object.entries(jobClaims()[kind] || {}).some(([id, claim]) =>
+      id !== myId && claim.targetId === targetId && Date.now() - claim.at < 1800000);
   }
   async function animate(route) {
     const coords = route && route.coordinates;
@@ -142,6 +147,7 @@
   function candidatesFor(basePoint, electricalState, cargoParts) {
     const candidates = [];
     const eligible = [];
+    let jobsNeedingParts = 0;
     for (const settlement of electricalState.settlements || []) {
       const transformer = settlement.transformer;
       if (!transformer || transformer.repairClass === "functional" ||
@@ -155,7 +161,8 @@
       const parts = Number.isFinite(Number(transformer.spareParts))
         ? Math.max(0, Math.floor(Number(transformer.spareParts)))
         : repairClass === "major" ? 3 : repairClass === "medium" ? 1 : 0;
-      if (cargoParts < parts) continue;
+      if (claimedByOther("transformer", "felicia", settlement.id)) continue;
+      if (cargoParts < parts) { jobsNeedingParts++; continue; }
       eligible.push({
         settlement, transformer, repairClass, parts,
         seconds: repairClass === "major" ? 180 : repairClass === "medium" ? 60 : 10,
@@ -172,13 +179,18 @@
       const dLon = (b[1] - a[1]) * 111320 * Math.cos(a[0] * Math.PI / 180);
       return Math.hypot(dLat, dLon);
     };
-    eligible.sort((a, b) => directM(a) - directM(b));
+    // Spread out like the road/scrap vehicles: the 10 km same-kind penalty
+    // must apply BEFORE taking the nearest few, otherwise every car routes
+    // to the same nearest cluster and the penalty only reorders it.
+    eligible.sort((a, b) => (directM(a) + territoryPenalty("transformer", "felicia", [a.settlement.coordinates[1], a.settlement.coordinates[0]])) -
+      (directM(b) + territoryPenalty("transformer", "felicia", [b.settlement.coordinates[1], b.settlement.coordinates[0]])));
     for (const candidate of eligible.slice(0, 12)) {
       const route = routeBetween(basePoint, candidate.settlement.coordinates);
       if (!route || !Number.isFinite(route.distanceM)) continue;
       candidates.push({ ...candidate, route });
     }
     candidates.sort((a, b) => (a.route.distanceM + territoryPenalty("transformer", "felicia", [a.settlement.coordinates[1], a.settlement.coordinates[0]])) - (b.route.distanceM + territoryPenalty("transformer", "felicia", [b.settlement.coordinates[1], b.settlement.coordinates[0]])));
+    candidates.jobsNeedingParts = jobsNeedingParts;
     return candidates;
   }
   function loadCargoAtBase(base, requiredParts) {
@@ -190,7 +202,7 @@
     const warehouse = readWarehouse();
     const carried = Math.max(0, Math.min(CARGO_CAPACITY, Math.floor(Number(vehicle.cargoParts) || 0)));
     const free = CARGO_CAPACITY - carried;
-    const needed = Number(requiredParts) > 0 ? free : 0;
+    const needed = free; // always fill the trunk at base, whatever the next job needs
     const available = Math.max(0, Math.floor(Number(warehouse.transformerParts) || 0));
     const loaded = Math.min(free, available, needed);
     if (loaded <= 0) return carried;
@@ -273,14 +285,18 @@
         show("čeká", "Čekám na načtení trafostanic a elektrické sítě · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
         return;
       }
-      const warehouseBeforeDispatch = readWarehouse();
-      const availableForDispatch = cargoParts +
-        Math.max(0, Math.floor(Number(warehouseBeforeDispatch.transformerParts) || 0));
-      const candidates = candidatesFor(currentPoint, state, Math.min(CARGO_CAPACITY, availableForDispatch));
+      if (!position) cargoParts = loadCargoAtBase(base, 1);
+      const candidates = candidatesFor(currentPoint, state, cargoParts);
       if (!candidates.length) {
         updateWarehouseDisplay();
-        if (position) await returnHome(basePoint, position);
-        else {
+        if (position && candidates.jobsNeedingParts > 0) {
+          show("vrací se na základnu", "Součástky v kufru (" + cargoParts + "/" + CARGO_CAPACITY +
+            " ks) nestačí na další opravy, Felicia jede doplnit zásobu.");
+          await returnHome(basePoint, position);
+        } else if (position) {
+          show("čeká v terénu", "Žádná trafostanice teď nečeká na opravu. Felicia zůstává na místě, kufr " +
+            cargoParts + "/" + CARGO_CAPACITY + " ks.");
+        } else {
           renderVehicle([basePoint[1], basePoint[0]]);
           show("zaparkovaná na základně",
             cargoParts < 1
@@ -292,16 +308,6 @@
 
       const job = candidates[0];
       const target = job.settlement;
-      // If the car has used its current stock, return to the base before loading.
-      if (job.parts > cargoParts && position) {
-        show("vrací se na základnu", "Pro další opravu " + target.name +
-          " je potřeba doplnit součástky. Felicia veze " + cargoParts + "/" + CARGO_CAPACITY + " ks.");
-        await returnHome(basePoint, position);
-        return;
-      }
-      // When a parts-consuming job is available at base, fill the remaining
-      // capacity once so the car can service several nearby transformers per trip.
-      if (job.parts > cargoParts) cargoParts = loadCargoAtBase(base, job.parts);
       updateWarehouseDisplay();
       if (cargoParts < job.parts) {
         show("čeká na součástky", "Pro opravu " + target.name + " chybí " +
@@ -315,7 +321,7 @@
       }
       show("na cestě", "Jede k trafostanici " + target.name + " · " +
         (job.route.distanceM / 1000).toFixed(2) + " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
-      claimJob("transformer", "felicia", [target.coordinates[1], target.coordinates[0]]);
+      claimJob("transformer", "felicia", [target.coordinates[1], target.coordinates[0]], target.id);
       if (!await animate(job.route)) throw new Error("Trasa k trafostanici není průjezdná.");
       position = target.coordinates.slice(0, 2).map(Number);
 
@@ -329,8 +335,7 @@
       const latestState = window.WorldElectricalNetwork.getState();
       const latestTarget = (latestState.settlements || []).find(item => item.id === target.id);
       if (!latestTarget || !latestTarget.transformer || latestTarget.transformer.repairClass === "functional") {
-        show("oprava není potřeba", "Stav trafostanice se mezitím změnil. Součástka zůstává v kufru.");
-        await returnHome(basePoint, position);
+        show("oprava není potřeba", "Stav trafostanice se mezitím změnil. Součástka zůstává v kufru, Felicia pokračuje k další opravě.");
         return;
       }
 
@@ -341,8 +346,7 @@
 
       const result = await window.WorldElectricalNetwork.repairTransformer(target.id);
       if (!result || !result.success) {
-        show("oprava se nezdařila", "Stav transformátoru se změnil. Součástky zůstaly v kufru.");
-        await returnHome(basePoint, position);
+        show("oprava se nezdařila", "Stav transformátoru se změnil. Součástky zůstaly v kufru, Felicia pokračuje k další opravě.");
         return;
       }
       if (!window.spendWorldWallet(job.cost)) {
@@ -362,9 +366,7 @@
     } catch (error) {
       console.warn("ELEKTRIKÁŘSKÁ FELICIA:", error);
       show("čeká", "Výjezd se nepodařilo dokončit: " + (error.message || "neznámá chyba"));
-      if (position) {
-        try { await returnHome(basePoint, position); } catch (_) {}
-      }
+      // Stay in the field on error; the next poll retries from here.
     } finally {
       busy = false;
     }
