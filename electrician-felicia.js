@@ -13,6 +13,10 @@
   let marker = null;
   let position = null;
   let timer = null;
+  // Persisted task state, restored after a refresh (like tractors/finishers).
+  let phase = null, targetId = null, targetName = null, targetPoint = null;
+  let repairEndsAt = 0, repairParts = 0, repairCost = 0;
+  let lastStatus = "", lastTask = "", lastPersistAt = 0, restored = false;
 
   const readJson = (key) => {
     try { return JSON.parse(localStorage.getItem(key) || "null"); }
@@ -43,6 +47,15 @@
     vehicle.status = status;
     vehicle.currentTask = task || "";
     vehicle.updatedAt = Date.now();
+    lastStatus = status; lastTask = task || "";
+    vehicle.savedState = {
+      position: position ? position.slice(0, 2) : null,
+      phase, targetId, targetName,
+      targetPoint: targetPoint ? targetPoint.slice(0, 2) : null,
+      repairEndsAt: repairEndsAt || 0, repairParts: repairParts || 0,
+      repairCost: repairCost || 0, cargoParts: vehicle.cargoParts,
+      savedAt: Date.now()
+    };
     localStorage.setItem(BASE_KEY, JSON.stringify(base));
   }
   function escapeHtml(value) {
@@ -126,10 +139,14 @@
       await new Promise(resolve => {
         function frame(now) {
           const t = Math.min(1, (now - started) / duration);
-          renderVehicle([
-            from[0] + (to[0] - from[0]) * t,
-            from[1] + (to[1] - from[1]) * t
-          ]);
+          const lon = from[0] + (to[0] - from[0]) * t;
+          const lat = from[1] + (to[1] - from[1]) * t;
+          renderVehicle([lon, lat]);
+          position = [lat, lon];
+          if (Date.now() - lastPersistAt > 2000) {
+            lastPersistAt = Date.now();
+            saveVehicle(lastStatus || "na cestě", lastTask || "");
+          }
           if (t < 1) requestAnimationFrame(frame);
           else resolve();
         }
@@ -259,9 +276,10 @@
       show("čeká na cestu zpět", "Silniční síť zatím neobsahuje průjezdnou trasu k základně.");
       return false;
     }
+    phase = "returning"; targetId = null; targetName = null; repairEndsAt = 0;
     show("vrací se na základnu", (completedTask ? completedTask + " " : "Oprava dokončena. ") + "Felicia jede zpět do areálu.");
     await animate(route);
-    position = null;
+    position = null; phase = "parked";
     renderVehicle([basePoint[1], basePoint[0]]);
     show("zaparkovaná na základně", (completedTask ? completedTask + " " : "") + "Čeká na další porouchanou trafostanici.");
     return true;
@@ -279,6 +297,33 @@
       let cargoParts = Math.max(0, Math.min(CARGO_CAPACITY,
         Math.floor(Number(currentVehicle && currentVehicle.cargoParts) || 0)));
       const currentPoint = position ? position.slice() : basePoint.slice();
+      if (phase === "repairing" && targetId != null) {
+        const stNow = window.WorldElectricalNetwork.getState();
+        const tgt = stNow && (stNow.settlements || []).find(item => item.id === targetId);
+        const remainMs = Math.max(0, (repairEndsAt || 0) - Date.now());
+        if (tgt && tgt.transformer && tgt.transformer.repairClass !== "functional") {
+          claimJob("transformer", "felicia", [tgt.coordinates[1], tgt.coordinates[0]], tgt.id);
+          show("opravuje trafo", tgt.name + " · pokračuje po obnovení stránky · zbývá " +
+            Math.ceil(remainMs / 1000) + " s · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
+          if (remainMs > 0) await new Promise(resolve => setTimeout(resolve, remainMs));
+          const res = await window.WorldElectricalNetwork.repairTransformer(tgt.id);
+          if (res && res.success) {
+            const b2 = readBase(); const v2 = getVehicle(b2);
+            if (v2) {
+              v2.cargoParts = Math.max(0, Number(v2.cargoParts) - (repairParts || 0));
+              v2.lastRepairAt = Date.now(); v2.lastRepairCost = repairCost || 0;
+              localStorage.setItem(BASE_KEY, JSON.stringify(b2));
+            }
+            if (repairCost && typeof window.spendWorldWallet === "function") window.spendWorldWallet(repairCost);
+            updateWarehouseDisplay();
+          }
+        }
+        phase = "waiting"; targetId = null; targetName = null; repairEndsAt = 0;
+        phase = "waiting"; targetId = null; targetName = null; repairEndsAt = 0;
+      show("oprava dokončena", "Cíl: trafostanice " + (tgt ? tgt.name : targetName || "") +
+          " · Felicia pokračuje z tohoto místa k další opravě.");
+        return;
+      }
       const state = window.WorldElectricalNetwork.getState();
       if (!state || !Array.isArray(state.settlements) || !state.settlements.length) {
         updateWarehouseDisplay();
@@ -294,6 +339,7 @@
             " ks) nestačí na další opravy, Felicia jede doplnit zásobu.");
           await returnHome(basePoint, position);
         } else if (position) {
+          phase = "waiting";
           show("čeká v terénu", "Žádná trafostanice teď nečeká na opravu. Felicia zůstává na místě, kufr " +
             cargoParts + "/" + CARGO_CAPACITY + " ks.");
         } else {
@@ -306,7 +352,8 @@
         return;
       }
 
-      const job = candidates[0];
+      const job = (phase === "travelling" && targetId != null &&
+        candidates.find(c => c.settlement.id === targetId)) || candidates[0];
       const target = job.settlement;
       updateWarehouseDisplay();
       if (cargoParts < job.parts) {
@@ -319,6 +366,8 @@
         show("čeká na finance", target.name + " · " + job.label + " oprava stojí " + job.cost.toLocaleString("cs-CZ") + " Kč. Kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
         return;
       }
+      phase = "travelling"; targetId = target.id; targetName = target.name;
+      targetPoint = target.coordinates.slice(0, 2).map(Number); repairParts = job.parts; repairCost = job.cost;
       show("na cestě", "Jede k trafostanici " + target.name + " · " +
         (job.route.distanceM / 1000).toFixed(2) + " km · kufr " + cargoParts + "/" + CARGO_CAPACITY + ".");
       claimJob("transformer", "felicia", [target.coordinates[1], target.coordinates[0]], target.id);
@@ -339,6 +388,7 @@
         return;
       }
 
+      phase = "repairing"; repairEndsAt = Date.now() + job.seconds * 1000;
       show("opravuje trafo", target.name + " · " + job.label + " oprava · " +
         job.seconds + " s · cena " + job.cost.toLocaleString("cs-CZ") +
         " Kč · spotřeba " + job.parts + " ks · kufr " + Number(latestVehicle.cargoParts) + "/" + CARGO_CAPACITY + ".");
@@ -376,8 +426,29 @@
     const owned = base && Array.isArray(base.vehicles) &&
       base.vehicles.some(vehicle => vehicle && vehicle.type === "transformer-felicia" && vehicle.purchased === true);
     if (owned && Array.isArray(base.coordinates)) {
-      renderVehicle([base.coordinates[1], base.coordinates[0]]);
-      show("zaparkovaná na základně", "Zakoupená Felicia je připravena k automatickému servisu trafostanic.");
+      if (!restored) {
+        restored = true;
+        const vehicle = getVehicle(base);
+        const sv = vehicle && vehicle.savedState;
+        if (sv && Array.isArray(sv.position) && sv.position.length >= 2 &&
+            Number.isFinite(Number(sv.position[0])) && Number.isFinite(Number(sv.position[1]))) {
+          position = [Number(sv.position[0]), Number(sv.position[1])];
+          phase = sv.phase || "waiting";
+          targetId = sv.targetId != null ? sv.targetId : null;
+          targetName = sv.targetName || null;
+          targetPoint = Array.isArray(sv.targetPoint) ? sv.targetPoint.slice(0, 2).map(Number) : null;
+          repairEndsAt = Number(sv.repairEndsAt) || 0;
+          repairParts = Number(sv.repairParts) || 0;
+          repairCost = Number(sv.repairCost) || 0;
+          if (targetId != null && targetPoint) claimJob("transformer", "felicia", [targetPoint[1], targetPoint[0]], targetId);
+          renderVehicle([position[1], position[0]]);
+          show(vehicle.status || "v terénu", vehicle.currentTask || "Felicia obnovena na místě po refreshi.");
+        }
+      }
+      if (!position) {
+        renderVehicle([base.coordinates[1], base.coordinates[0]]);
+        show("zaparkovaná na základně", "Zakoupená Felicia je připravena k automatickému servisu trafostanic.");
+      }
       if (!timer) {
         timer = setInterval(serviceCycle, POLL_MS);
         setTimeout(serviceCycle, 7000); // staggered startup
